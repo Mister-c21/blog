@@ -214,7 +214,7 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 #momentosIframeModal .modal-card{width:100%;max-width:100%;height:100%;max-height:100dvh;border-radius:0;padding:0;background:#000;overflow:hidden}
 #momentosIframe{width:100%;height:100%;border:none;display:block;background:#000}
 
-/* ===== Modal GIFs/Stickers - Estilo WhatsApp + GIFs Animados ===== */
+/* ===== Modal GIFs/Stickers ===== */
 #igMediaModal .ig-modal-card{background:#1f1f1f;color:#e9edef;height:min(78vh,78dvh);max-height:min(78vh,78dvh);border-radius:16px 16px 0 0;display:flex;flex-direction:column;overflow:hidden}
 #igMediaModal .ig-modal-header{background:#1f1f1f;border-bottom:1px solid #2a2a2a;color:#e9edef;padding:14px 18px}
 #igMediaModal .ig-modal-header i{color:#8696a0}
@@ -232,15 +232,17 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 #igMediaModal .ig-create-btn:active{opacity:.85}
 #igMediaModal .ig-network-hint{padding:4px 16px 10px;font-size:11px;color:#8696a0;margin:0;flex-shrink:0;background:#1f1f1f}
 
-/* ===== GRID FIXADO COM ESPAÇAMENTO SEMPRE PRESENTE ===== */
+/* ===== GRID COM ESPAÇAMENTO CORRIGIDO (não esmaga mais) ===== */
 #igMediaModal .ig-grid{
   flex:1;
   overflow-y:auto;
   overflow-x:hidden;
-  padding:10px 12px 28px;
+  padding:12px 14px 32px;
   display:grid;
   grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:10px;
+  gap:14px;
+  row-gap:14px;
+  column-gap:14px;
   align-content:start;
   min-height:0;
   background:#1f1f1f;
@@ -249,14 +251,15 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 }
 #igMediaModal .ig-media-item{
   background:#2a2a2a;
-  border-radius:10px;
+  border-radius:12px;
   overflow:hidden;
-  aspect-ratio:1;
+  aspect-ratio:1/1;
   cursor:pointer;
-  border:none;
+  border:1px solid #3a3a3a;
   transition:transform .12s ease;
   position:relative;
   min-width:0;
+  box-sizing:border-box;
 }
 #igMediaModal .ig-media-item:active{transform:scale(.96)}
 #igMediaModal .ig-media-item img,
@@ -267,11 +270,12 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
   display:block;
   background:#2a2a2a;
   pointer-events:none;
+  border-radius:11px;
 }
 #igMediaModal .ig-grid::-webkit-scrollbar{width:4px}
-#igMediaModal .ig-grid::-webkit-scrollbar-thumb{background:#444;border-radius:4px}
+#igMediaModal .ig-grid::-webkit-scrollbar-thumb{background:#555;border-radius:4px}
 
-/* GIFs no chat - sem controles nativos */
+/* GIFs no chat */
 .message video.message-gif-video{
   max-width:100%;
   max-height:260px;
@@ -285,7 +289,6 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 #igMediaModal .ig-media-item video::-webkit-media-controls{
   display:none !important;
 }
-
 .message img.message-gif,.message img.message-sticker{max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111}
 @media(min-width:768px){#igMediaModal.modal-overlay{align-items:center}#igMediaModal .ig-modal-card{max-width:460px;border-radius:16px;height:min(70vh,620px)}}
 </style>
@@ -621,7 +624,7 @@ function stopPresenceHeartbeat(){if(presenceTimer){clearInterval(presenceTimer);
 async function startPresenceListener(){if(!window.NostrTools||!currentUserPubkey)return;if(!nostrPool)nostrPool=new NostrTools.SimplePool();if(presenceSub?.close)try{presenceSub.close()}catch{}const authors=getContactPubkeys();try{if(authors.length){(await nostrPool.querySync(PRESENCE_RELAYS,{kinds:[PRESENCE_KIND],authors,since:Math.floor(Date.now()/1000)-120,limit:80})||[]).forEach(ev=>setPresence(ev.pubkey,(ev.created_at||0)*1000));updateChatHeaderStatus()}presenceSub=nostrPool.subscribeMany(PRESENCE_RELAYS,[{kinds:[PRESENCE_KIND],since:Math.floor(Date.now()/1000)-30}],{onevent:ev=>{if(!ev?.pubkey)return;const pk=ev.pubkey.toLowerCase();if(!chatsData.some(c=>c.pubkey?.toLowerCase()===pk)&&pk!==String(currentUserPubkey||'').toLowerCase())return;setPresence(pk);updateChatHeaderStatus();scheduleListPresenceRefresh()}})}catch(e){console.error(e)}}
 setInterval(updateChatHeaderStatus,15000);
 
-function setListMode(mode){if(mode!=='story'&&mode!=='notes'&&mode!=='momentos')return;listMode=mode;document.getElementById('modeStoryBtn')?.classList.toggle('active',mode==='story');document.getElementById('modeNotesBtn')?.classList.toggle('active',mode!=='notes');document.getElementById('modeMomentosBtn')?.classList.toggle('active',mode==='momentos');document.getElementById('storiesContainer')?.classList.toggle('hidden-mode',mode!=='story');document.getElementById('notesContainer')?.classList.toggle('hidden-mode',mode!=='notes');document.getElementById('momentosContainer')?.classList.toggle('hidden-mode',mode!=='momentos');if(mode==='story')renderStories();else if(mode==='notes'){renderNotes();loadNotesFromNetwork().then(()=>{if(listMode==='notes')renderNotes()})}else{renderMomentos();loadMomentsFromNetwork().then(()=>{if(listMode==='momentos')renderMomentos()})}}
+function setListMode(mode){if(mode!=='story'&&mode!=='notes'&&mode!=='momentos')return;listMode=mode;document.getElementById('modeStoryBtn')?.classList.toggle('active',mode==='story');document.getElementById('modeNotesBtn')?.classList.toggle('active',mode==='notes');document.getElementById('modeMomentosBtn')?.classList.toggle('active',mode==='momentos');document.getElementById('storiesContainer')?.classList.toggle('hidden-mode',mode!=='story');document.getElementById('notesContainer')?.classList.toggle('hidden-mode',mode!=='notes');document.getElementById('momentosContainer')?.classList.toggle('hidden-mode',mode!=='momentos');if(mode==='story')renderStories();else if(mode==='notes'){renderNotes();loadNotesFromNetwork().then(()=>{if(listMode==='notes')renderNotes()})}else{renderMomentos();loadMomentsFromNetwork().then(()=>{if(listMode==='momentos')renderMomentos()})}}
 
 function getOwnNote(){if(!currentUserPubkey)return null;try{const n=JSON.parse(localStorage.getItem(ownNoteKey())||'null');if(n&&isNoteActive(n))return n;if(n)localStorage.removeItem(ownNoteKey());return null}catch{return null}}
 function saveOwnNote(note){try{if(note&&isNoteActive(note))localStorage.setItem(ownNoteKey(),JSON.stringify(note));else localStorage.removeItem(ownNoteKey())}catch{}}
@@ -656,7 +659,7 @@ async function buildBlossomAuthHeader(sha256,verb){const sk=getPrivateKeyBytes()
 function extractUploadUrl(data){if(!data)return null;if(typeof data==='string'&&data.startsWith('http'))return data;if(data.url)return data.url;if(data.data?.[0]?.url)return data.data[0].url;if(data.data?.link)return data.data.link;if(Array.isArray(data)&&data[0]?.url)return data[0].url;if(data.nip94_event?.tags){const t=data.nip94_event.tags.find(x=>x[0]==='url');if(t?.[1])return t[1]}if(Array.isArray(data.tags)){const t=data.tags.find(x=>x[0]==='url');if(t?.[1])return t[1]}return null}
 async function uploadToNostrMedia(file){const sha256=await sha256HexOfBlob(file);const nbEndpoints=['https://nostr.build/api/v2/upload/files','https://nostr.build/api/v2/nip96/upload'];for(const endpoint of nbEndpoints){try{const form=new FormData();form.append('fileToUpload',file,file.name||'moment.bin');form.append('file',file,file.name||'moment.bin');const headers={};const auth=await buildNip98AuthHeader(endpoint,'POST',sha256);if(auth)headers['Authorization']=auth;const res=await fetch(endpoint,{method:'POST',body:form,headers});if(res.status!==200&&res.status!==201&&res.status!==202){console.warn('nb',endpoint,res.status);continue}const data=await res.json().catch(()=>null);const url=extractUploadUrl(data);if(url)return url}catch(e){console.warn('nb fail',endpoint,e)}}const blossomServers=['https://blossom.primal.net','https://cdn.satellite.earth','https://blossom.nostr.band','https://nostrmedia.com'];for(const base of blossomServers){try{const uploadUrl=base.replace(/\/$/,'')+'/upload';const auth=await buildBlossomAuthHeader(sha256,'upload');const headers={'Content-Type':file.type||'application/octet-stream'};if(auth)headers['Authorization']=auth;const res=await fetch(uploadUrl,{method:'PUT',body:file,headers});if(!res.ok&&res.status!==202){console.warn('blossom',base,res.status);continue}const data=await res.json().catch(()=>null);const url=extractUploadUrl(data)||(data?.sha256?`${base.replace(/\/$/,'')}/${data.sha256}`:null);if(url)return url;if(data?.sha256)return`${base.replace(/\/$/,'')}/${data.sha256}`}catch(e){console.warn('blossom fail',base,e)}}if(file.type.startsWith('image/')&&file.size<350000){return await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)})}throw new Error('Falha no upload da mídia na rede Nostr')}
 
-/* ===== MOMENTOS: lista no chat + modal iframe ===== */
+/* ===== MOMENTOS ===== */
 function openMomentosIframe(query){
   const modal=document.getElementById('momentosIframeModal');
   const iframe=document.getElementById('momentosIframe');
