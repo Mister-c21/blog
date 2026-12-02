@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Momentos · LoreSocial</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script type="module">
+import * as NostrTools from 'https://esm.sh/nostr-tools@2.10.4';
+import {hexToBytes} from 'https://esm.sh/@noble/hashes@1.4.0/utils';
+window.NostrTools = NostrTools;
+window.nostrHexToBytes = hexToBytes;
+</script>
+<style>
+:root{--secondary-color:#6c5ce7;--light-violet:#f3f0ff;--text-muted:#636e72;--border-color:#dfe6e9}
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif}
+html,body{height:100%;height:100dvh;overflow:hidden;background:#000;color:#fff}
+.moment-cam-overlay,.story-viewer-overlay{display:none;position:fixed;inset:0;z-index:10;background:#000;flex-direction:column}
+.moment-cam-overlay.show,.story-viewer-overlay.show{display:flex}
+.moment-cam-overlay{align-items:center;justify-content:space-between;padding:max(12px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom))}
+.moment-cam-top{width:100%;display:flex;align-items:center;justify-content:space-between;color:#fff;z-index:2}
+.moment-cam-top button{background:none;border:none;color:#fff;font-size:22px;cursor:pointer;padding:8px}
+.moment-cam-mode{display:flex;gap:16px;font-size:13px;font-weight:600;color:rgba(255,255,255,.5)}
+.moment-cam-mode span{cursor:pointer}.moment-cam-mode span.active{color:#fff}
+.moment-cam-preview-wrap{flex:1;display:flex;align-items:center;justify-content:center;width:100%;min-height:0;padding:12px 0}
+.moment-cam-preview{width:min(92vw,420px);aspect-ratio:1;border-radius:28px;overflow:hidden;background:#111;position:relative;box-shadow:0 0 0 1px rgba(255,255,255,.08)}
+.moment-cam-preview video{width:100%;height:100%;object-fit:cover;display:block}
+.moment-cam-hint{color:rgba(255,255,255,.75);font-size:14px;text-align:center;line-height:1.4;padding:0 24px;max-width:320px}
+.moment-cam-bottom{display:flex;flex-direction:column;align-items:center;gap:16px;width:100%;padding-top:8px}
+.moment-cam-shutter{width:72px;height:72px;border-radius:50%;border:4px solid #fff;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.moment-cam-shutter-inner{width:58px;height:58px;border-radius:50%;background:#fff;transition:transform .1s,background .15s,border-radius .15s}
+.moment-cam-shutter.recording .moment-cam-shutter-inner{background:#e74c3c;border-radius:10px;width:28px;height:28px}
+.moment-cam-shutter:active .moment-cam-shutter-inner{transform:scale(.92)}
+.moment-cam-shutter:disabled{opacity:.5}
+.moment-cam-timer{color:#e74c3c;font-weight:700;font-size:15px;min-height:20px}
+.moment-cam-flip{position:absolute;bottom:12px;right:12px;background:rgba(0,0,0,.45);border:none;color:#fff;width:40px;height:40px;border-radius:50%;cursor:pointer;font-size:16px}
+.qr-status{font-size:12px;color:var(--text-muted);text-align:center}
+.story-viewer{position:relative;width:100%;height:100%;height:100dvh;max-width:100%;background:#000;display:flex;flex-direction:column;overflow:hidden}
+.story-progress-bar{display:flex;gap:4px;padding:10px 12px 6px;position:absolute;top:0;left:0;right:0;z-index:10;padding-top:max(10px,env(safe-area-inset-top))}
+.story-progress-segment{flex:1;height:2.5px;background:rgba(255,255,255,.25);border-radius:2px;overflow:hidden}
+.story-progress-fill{height:100%;width:0;background:#a29bfe;border-radius:2px}
+.story-viewer-header{display:flex;align-items:center;gap:10px;padding:8px 14px 10px;position:absolute;top:0;left:0;right:0;z-index:10;padding-top:max(30px,calc(env(safe-area-inset-top)+22px))}
+.story-viewer-avatar{width:36px;height:36px;border-radius:50%;background:var(--light-violet);color:var(--secondary-color);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;overflow:hidden;flex-shrink:0;border:1.5px solid rgba(255,255,255,.4)}
+.story-viewer-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.story-viewer-meta{flex:1;min-width:0}
+.story-viewer-name{color:#fff;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.story-viewer-time{color:rgba(255,255,255,.7);font-size:12px}
+.story-viewer-close,.story-viewer-delete{background:none;border:none;color:#fff;font-size:20px;cursor:pointer;padding:6px;opacity:.9}
+.story-viewer-delete{color:#ff7675;display:none}
+.story-viewer-content{flex:1;display:flex;align-items:center;justify-content:center;position:relative;width:100%;min-height:0;background:#111}
+.story-viewer-media{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;user-select:none}
+.story-viewer-placeholder{color:rgba(255,255,255,.6);font-size:15px;text-align:center;padding:24px}
+@media(min-width:768px){.story-viewer{max-width:420px;max-height:90dvh;margin:auto;border-radius:12px}}
+</style>
+</head>
+<body>
+
+<div class="moment-cam-overlay" id="momentCamOverlay">
+  <div class="moment-cam-top">
+    <button type="button" onclick="notifyClose()" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+    <div class="moment-cam-mode">
+      <span id="momentModePhoto" class="active" onclick="setMomentCamMode('photo')">Foto</span>
+      <span id="momentModeVideo" onclick="setMomentCamMode('video')">Vídeo</span>
+    </div>
+    <span style="width:40px"></span>
+  </div>
+  <div class="moment-cam-preview-wrap">
+    <div class="moment-cam-preview">
+      <video id="momentCamVideo" playsinline muted autoplay></video>
+      <canvas id="momentCamCanvas" style="display:none"></canvas>
+      <button type="button" class="moment-cam-flip" onclick="flipMomentCamera()" title="Virar"><i class="fa-solid fa-camera-rotate"></i></button>
+    </div>
+  </div>
+  <div class="moment-cam-bottom">
+    <p class="moment-cam-hint">Não compartilharemos com ninguém. É só para você treinar.</p>
+    <div class="moment-cam-timer" id="momentCamTimer"></div>
+    <button type="button" class="moment-cam-shutter" id="momentCamShutter" onclick="onMomentShutter()"><span class="moment-cam-shutter-inner"></span></button>
+    <p id="momentCamStatus" class="qr-status" style="color:rgba(255,255,255,.6);min-height:18px"></p>
+  </div>
+</div>
+
+<div class="story-viewer-overlay" id="momentViewerOverlay">
+  <div class="story-viewer" id="momentViewer">
+    <div class="story-progress-bar" id="momentProgressBar"></div>
+    <div class="story-viewer-header">
+      <div class="story-viewer-avatar" id="momentViewerAvatar"></div>
+      <div class="story-viewer-meta">
+        <div class="story-viewer-name" id="momentViewerName"></div>
+        <div class="story-viewer-time" id="momentViewerTime"></div>
+      </div>
+      <button type="button" class="story-viewer-delete" id="momentViewerDelete" title="Apagar"><i class="fa-solid fa-trash"></i></button>
+      <button type="button" class="story-viewer-close" id="momentViewerClose"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="story-viewer-content" id="momentViewerContent">
+      <div class="story-viewer-placeholder" id="momentViewerPlaceholder">Momento indisponível</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'];
+const MOMENT_KIND=30078, MOMENT_MAX_TTL_MS=24*60*60*1000, MOMENT_VIDEO_MAX_SEC=30;
+const CHATS_STORAGE_PREFIX='loresocial_chats_';
+
+let nostrPool=null, currentUserPubkey=null;
+let momentCamStream=null, momentCamFacing='user', momentCamMode='photo';
+let momentRecorder=null, momentRecordChunks=[], momentRecordTimer=null, momentRecordSeconds=0, momentIsRecording=false;
+let momentsMap=new Map(), momentProgressTimer=null, momentActiveVideo=null;
+let currentMomentQueue=[], currentMomentIndex=0;
+
+function notifyClose(){
+  stopMomentRecording(false);
+  stopMomentCamStream();
+  if(momentProgressTimer){cancelAnimationFrame(momentProgressTimer);momentProgressTimer=null}
+  if(momentActiveVideo){try{momentActiveVideo.pause()}catch{}momentActiveVideo=null}
+  try{parent.postMessage({type:'loresocial-momentos-close'},'*')}catch{}
+}
+
+function getNostrSession(){try{return JSON.parse(localStorage.getItem('nostr_session')||'null')}catch{return null}}
+function initSession(){
+  const s=getNostrSession();
+  if(!s?.pubkey)return false;
+  currentUserPubkey=s.pubkey;
+  return true;
+}
+function getPrivateKeyBytes(){
+  const s=getNostrSession();
+  if(!s?.privateKeyHex)return null;
+  try{
+    if(window.nostrHexToBytes)return window.nostrHexToBytes(s.privateKeyHex);
+    const hex=s.privateKeyHex,out=new Uint8Array(hex.length/2);
+    for(let i=0;i<out.length;i++)out[i]=parseInt(hex.substr(i*2,2),16);
+    return out;
+  }catch{return null}
+}
+function waitForNostrTools(maxMs=6000){
+  return new Promise(r=>{
+    if(window.NostrTools)return r(true);
+    const t0=Date.now(),id=setInterval(()=>{
+      if(window.NostrTools||Date.now()-t0>maxMs){clearInterval(id);r(!!window.NostrTools)}
+    },100);
+  });
+}
+function escapeAttr(s){return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function ownMomentsKey(){return 'loresocial_own_moments_'+String(currentUserPubkey||'').toLowerCase()}
+function viewedMomentsKey(){return 'loresocial_viewed_moments_'+String(currentUserPubkey||'').toLowerCase()}
+function chatsStorageKey(){return CHATS_STORAGE_PREFIX+String(currentUserPubkey||'anon').toLowerCase()}
+function isMomentActive(m){
+  if(!m||!m.url)return false;
+  const now=Date.now(),exp=Number(m.expiresAt||0);
+  return exp>0?now<exp:(now-Number(m.time||0))<MOMENT_MAX_TTL_MS;
+}
+function getOwnMoments(){
+  if(!currentUserPubkey)return[];
+  try{
+    const arr=JSON.parse(localStorage.getItem(ownMomentsKey())||'[]');
+    if(!Array.isArray(arr))return[];
+    const valid=arr.filter(isMomentActive);
+    if(valid.length!==arr.length)try{localStorage.setItem(ownMomentsKey(),JSON.stringify(valid))}catch{}
+    return valid;
+  }catch{return[]}
+}
+function saveOwnMoments(list){try{localStorage.setItem(ownMomentsKey(),JSON.stringify((list||[]).filter(isMomentActive)))}catch{}}
+function getViewedMomentIds(){try{const a=JSON.parse(localStorage.getItem(viewedMomentsKey())||'[]');return Array.isArray(a)?a:[]}catch{return[]}}
+function markMomentViewed(eventId){
+  if(!eventId)return;
+  const list=getViewedMomentIds();
+  if(!list.includes(eventId)){list.push(eventId);try{localStorage.setItem(viewedMomentsKey(),JSON.stringify(list.slice(-500)))}catch{}}
+}
+function hasViewedMoment(eventId){return getViewedMomentIds().includes(eventId)}
+function loadChatsLocal(){
+  if(!currentUserPubkey)return[];
+  try{
+    const arr=JSON.parse(localStorage.getItem(chatsStorageKey())||'null');
+    if(!Array.isArray(arr))return[];
+    return arr.filter(c=>c&&c.pubkey&&c.status==='accepted');
+  }catch{return[]}
+}
+function getContactPubkeys(){return[...new Set(loadChatsLocal().map(c=>String(c.pubkey).toLowerCase()))]}
+async function fetchNostrProfile(pubkey){
+  if(!pubkey||!window.NostrTools)return{name:'',picture:''};
+  try{
+    if(!nostrPool)nostrPool=new NostrTools.SimplePool();
+    const ev=await nostrPool.get(NORST_RELAYS,{kinds:[0],authors:[pubkey]});
+    if(!ev?.content)return{name:'',picture:''};
+    const d=JSON.parse(ev.content);
+    return{name:d.name||d.display_name||'',picture:d.picture||d.image||''};
+  }catch{return{name:'',picture:''}}
+}
+function formatStoryTime(ts){
+  if(!ts)return'agora';
+  const diff=Date.now()-Number(ts);
+  if(diff<60000)return'agora';
+  if(diff<3600000)return Math.floor(diff/60000)+' min';
+  if(diff<86400000)return Math.floor(diff/3600000)+' h';
+  return Math.floor(diff/86400000)+' d';
+}
+function formatRemaining(ms){
+  const h=Math.floor(ms/3600000),m=Math.floor((ms%3600000)/60000);
+  if(h>0)return h+'h'+(m?m+'m':'');
+  return Math.max(1,m)+' min';
+}
+function uint8ToHex(arr){return Array.from(arr).map(b=>b.toString(16).padStart(2,'0')).join('')}
+async function sha256HexOfBlob(blob){
+  const buf=await blob.arrayBuffer();
+  const hash=await crypto.subtle.digest('SHA-256',buf);
+  return uint8ToHex(new Uint8Array(hash));
+}
+function base64FromUtf8(str){return btoa(unescape(encodeURIComponent(str)))}
+async function buildNip98AuthHeader(url,method,payloadHashHex){
+  const sk=getPrivateKeyBytes();
+  if(!sk||!window.NostrTools)return null;
+  const tags=[['u',url],['method',method.toUpperCase()]];
+  if(payloadHashHex)tags.push(['payload',payloadHashHex]);
+  const signed=NostrTools.finalizeEvent({kind:27235,created_at:Math.floor(Date.now()/1000),tags,content:''},sk);
+  return'Nostr '+base64FromUtf8(JSON.stringify(signed));
+}
+async function buildBlossomAuthHeader(sha256,verb){
+  const sk=getPrivateKeyBytes();
+  if(!sk||!window.NostrTools)return null;
+  const signed=NostrTools.finalizeEvent({kind:24242,created_at:Math.floor(Date.now()/1000),tags:[['t',verb||'upload'],['x',sha256],['expiration',String(Math.floor(Date.now()/1000)+300)]],content:'Upload moment'},sk);
+  return'Nostr '+base64FromUtf8(JSON.stringify(signed));
+}
+function extractUploadUrl(data){
+  if(!data)return null;
+  if(typeof data==='string'&&data.startsWith('http'))return data;
+  if(data.url)return data.url;
+  if(data.data?.[0]?.url)return data.data[0].url;
+  if(data.data?.link)return data.data.link;
+  if(Array.isArray(data)&&data[0]?.url)return data[0].url;
+  if(data.nip94_event?.tags){const t=data.nip94_event.tags.find(x=>x[0]==='url');if(t?.[1])return t[1]}
+  if(Array.isArray(data.tags)){const t=data.tags.find(x=>x[0]==='url');if(t?.[1])return t[1]}
+  return null;
+}
+async function uploadToNostrMedia(file){
+  const statusEl=document.getElementById('momentCamStatus');
+  const setStatus=m=>{if(statusEl)statusEl.textContent=m};
+  const sha256=await sha256HexOfBlob(file);
+  const nbEndpoints=['https://nostr.build/api/v2/upload/files','https://nostr.build/api/v2/nip96/upload'];
+  for(const endpoint of nbEndpoints){
+    try{
+      setStatus('Enviando (nostr.build)…');
+      const form=new FormData();
+      form.append('fileToUpload',file,file.name||'moment.bin');
+      form.append('file',file,file.name||'moment.bin');
+      const headers={};
+      const auth=await buildNip98AuthHeader(endpoint,'POST',sha256);
+      if(auth)headers['Authorization']=auth;
+      const res=await fetch(endpoint,{method:'POST',body:form,headers});
+      if(res.status!==200&&res.status!==201&&res.status!==202)continue;
+      const data=await res.json().catch(()=>null);
+      const url=extractUploadUrl(data);
+      if(url)return url;
+    }catch(e){console.warn(e)}
+  }
+  const blossomServers=['https://blossom.primal.net','https://cdn.satellite.earth','https://blossom.nostr.band','https://nostrmedia.com'];
+  for(const base of blossomServers){
+    try{
+      setStatus('Enviando (Blossom)…');
+      const uploadUrl=base.replace(/\/$/,'')+'/upload';
+      const auth=await buildBlossomAuthHeader(sha256,'upload');
+      const headers={'Content-Type':file.type||'application/octet-stream'};
+      if(auth)headers['Authorization']=auth;
+      const res=await fetch(uploadUrl,{method:'PUT',body:file,headers});
+      if(!res.ok&&res.status!==202)continue;
+      const data=await res.json().catch(()=>null);
+      const url=extractUploadUrl(data)||(data?.sha256?`${base.replace(/\/$/,'')}/${data.sha256}`:null);
+      if(url)return url;
+    }catch(e){console.warn(e)}
+  }
+  if(file.type.startsWith('image/')&&file.size<350000){
+    setStatus('Fallback local…');
+    return await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)});
+  }
+  throw new Error('Falha no upload da mídia na rede Nostr');
+}
+
+async function openMomentCamera(){
+  document.getElementById('momentCamOverlay').classList.add('show');
+  document.getElementById('momentViewerOverlay').classList.remove('show');
+  document.getElementById('momentCamStatus').textContent='';
+  document.getElementById('momentCamTimer').textContent='';
+  setMomentCamMode('photo');
+  await startMomentCamStream();
+}
+function stopMomentCamStream(){
+  if(momentCamStream){momentCamStream.getTracks().forEach(t=>t.stop());momentCamStream=null}
+  const v=document.getElementById('momentCamVideo');
+  if(v)v.srcObject=null;
+}
+async function startMomentCamStream(){
+  stopMomentCamStream();
+  const statusEl=document.getElementById('momentCamStatus');
+  try{
+    momentCamStream=await navigator.mediaDevices.getUserMedia({
+      audio:momentCamMode==='video',
+      video:{facingMode:momentCamFacing,width:{ideal:1280},height:{ideal:1280}}
+    });
+    const v=document.getElementById('momentCamVideo');
+    v.srcObject=momentCamStream;
+    await v.play();
+    if(statusEl)statusEl.textContent='';
+  }catch(e){
+    console.error(e);
+    if(statusEl)statusEl.textContent='Permissão de câmera negada.';
+    alert('Não foi possível abrir a câmera.');
+  }
+}
+async function flipMomentCamera(){momentCamFacing=momentCamFacing==='user'?'environment':'user';await startMomentCamStream()}
+function setMomentCamMode(mode){
+  if(momentIsRecording)return;
+  momentCamMode=mode==='video'?'video':'photo';
+  document.getElementById('momentModePhoto')?.classList.toggle('active',momentCamMode==='photo');
+  document.getElementById('momentModeVideo')?.classList.toggle('active',momentCamMode==='video');
+  if(momentCamStream)startMomentCamStream();
+}
+function onMomentShutter(){
+  if(momentCamMode==='photo')captureMomentPhoto();
+  else{if(momentIsRecording)stopMomentRecording(true);else startMomentRecording()}
+}
+function captureMomentPhoto(){
+  const video=document.getElementById('momentCamVideo'),canvas=document.getElementById('momentCamCanvas');
+  if(!video||!video.videoWidth)return;
+  canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+  const ctx=canvas.getContext('2d');
+  if(momentCamFacing==='user'){ctx.translate(canvas.width,0);ctx.scale(-1,1)}
+  ctx.drawImage(video,0,0);
+  canvas.toBlob(async blob=>{
+    if(!blob){alert('Falha ao capturar.');return}
+    const file=new File([blob],'moment-'+Date.now()+'.jpg',{type:'image/jpeg'});
+    await publishMomentFromFile(file,'image');
+  },'image/jpeg',0.92);
+}
+function startMomentRecording(){
+  if(!momentCamStream||momentIsRecording)return;
+  momentRecordChunks=[];momentRecordSeconds=0;
+  const mime=MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')?'video/webm;codecs=vp9,opus':(MediaRecorder.isTypeSupported('video/webm')?'video/webm':'video/mp4');
+  try{momentRecorder=new MediaRecorder(momentCamStream,{mimeType:mime,videoBitsPerSecond:2500000})}
+  catch{try{momentRecorder=new MediaRecorder(momentCamStream)}catch{alert('Gravação não suportada.');return}}
+  momentRecorder.ondataavailable=e=>{if(e.data&&e.data.size>0)momentRecordChunks.push(e.data)};
+  momentRecorder.onstop=async()=>{
+    clearInterval(momentRecordTimer);
+    document.getElementById('momentCamShutter')?.classList.remove('recording');
+    document.getElementById('momentCamTimer').textContent='';
+    momentIsRecording=false;
+    if(!momentRecordChunks.length)return;
+    const blob=new Blob(momentRecordChunks,{type:momentRecorder.mimeType||'video/webm'});
+    const ext=blob.type.includes('mp4')?'mp4':'webm';
+    const file=new File([blob],'moment-'+Date.now()+'.'+ext,{type:blob.type});
+    if(momentRecordSeconds>MOMENT_VIDEO_MAX_SEC+1){alert('Vídeo máx. 30 segundos.');return}
+    await publishMomentFromFile(file,'video');
+  };
+  momentRecorder.start(200);
+  momentIsRecording=true;
+  document.getElementById('momentCamShutter')?.classList.add('recording');
+  document.getElementById('momentCamTimer').textContent='0s / 30s';
+  momentRecordTimer=setInterval(()=>{
+    momentRecordSeconds++;
+    document.getElementById('momentCamTimer').textContent=momentRecordSeconds+'s / 30s';
+    if(momentRecordSeconds>=MOMENT_VIDEO_MAX_SEC)stopMomentRecording(true);
+  },1000);
+}
+function stopMomentRecording(finalize){
+  if(momentRecordTimer){clearInterval(momentRecordTimer);momentRecordTimer=null}
+  if(momentRecorder&&momentIsRecording){
+    try{if(finalize)momentRecorder.stop();else{momentRecorder.onstop=null;momentRecorder.stop()}}catch{}
+  }
+  momentIsRecording=false;
+  document.getElementById('momentCamShutter')?.classList.remove('recording');
+}
+async function publishMomentFromFile(file,type){
+  const sk=getPrivateKeyBytes();
+  if(!sk||!window.NostrTools||!currentUserPubkey){alert('Sessão inválida');return}
+  const statusEl=document.getElementById('momentCamStatus'),shutter=document.getElementById('momentCamShutter');
+  try{
+    if(shutter)shutter.disabled=true;
+    if(statusEl)statusEl.textContent='Publicando…';
+    const mediaUrl=await uploadToNostrMedia(file);
+    if(!nostrPool)nostrPool=new NostrTools.SimplePool();
+    const now=Date.now(),expiresAt=now+MOMENT_MAX_TTL_MS;
+    const dTag='moment-'+now+'-'+Math.random().toString(36).slice(2,8);
+    const content=JSON.stringify({lore:1,type:'moment',url:mediaUrl,mediaType:type,createdAt:now,expiresAt});
+    const signed=NostrTools.finalizeEvent({kind:MOMENT_KIND,created_at:Math.floor(now/1000),tags:[['d',dTag],['expiration',String(Math.floor(expiresAt/1000))]],content},sk);
+    await Promise.any(nostrPool.publish(NORST_RELAYS,signed));
+    const moment={url:mediaUrl,type,time:now,expiresAt,eventId:signed.id,dTag};
+    const list=getOwnMoments();list.unshift(moment);saveOwnMoments(list);
+    notifyClose();
+  }catch(err){
+    console.error(err);
+    if(statusEl)statusEl.textContent='Erro: '+(err.message||'falha');
+    alert('Erro ao publicar: '+(err.message||'upload falhou'));
+  }finally{if(shutter)shutter.disabled=false}
+}
+
+function buildMomentQueue(startId){
+  const queue=[];
+  const own=getOwnMoments();
+  if(own.length)queue.push({id:'__own__',name:'Seus momentos',isOwn:true,pubkey:currentUserPubkey,slides:[...own]});
+  const chats=loadChatsLocal();
+  chats.forEach(chat=>{
+    const pk=String(chat.pubkey).toLowerCase();
+    let list=(momentsMap.get(pk)||[]).filter(isMomentActive).filter(m=>!hasViewedMoment(m.eventId));
+    if(!list.length)return;
+    queue.push({id:chat.id,name:chat.name||'@usuario',avatarUrl:chat.avatarUrl||'',avatar:chat.avatar||'',pubkey:chat.pubkey,isOwn:false,slides:[...list]});
+  });
+  let startIdx=0;
+  if(startId==='__own__')startIdx=0;
+  else if(startId!=null){const i=queue.findIndex(u=>String(u.id)===String(startId));if(i>=0)startIdx=i}
+  return{queue,startIdx};
+}
+function openMomentViewer(startId){
+  const{queue,startIdx}=buildMomentQueue(startId);
+  if(!queue.length){notifyClose();return}
+  currentMomentQueue=queue;currentMomentIndex=startIdx;
+  document.getElementById('momentCamOverlay').classList.remove('show');
+  document.getElementById('momentViewerOverlay').classList.add('show');
+  showCurrentMoment();
+}
+async function showCurrentMoment(){
+  if(momentProgressTimer){cancelAnimationFrame(momentProgressTimer);momentProgressTimer=null}
+  if(momentActiveVideo){try{momentActiveVideo.pause()}catch{}momentActiveVideo=null}
+  const user=currentMomentQueue[currentMomentIndex];
+  if(!user||!user.slides?.length){notifyClose();return}
+  const slide=user.slides[0];
+  document.getElementById('momentViewerName').textContent=user.isOwn?'Seus momentos':(user.name||'');
+  document.getElementById('momentViewerTime').textContent=formatStoryTime(slide.time)+(slide.expiresAt?' · expira em '+formatRemaining(slide.expiresAt-Date.now()):'');
+  const delBtn=document.getElementById('momentViewerDelete');
+  if(delBtn)delBtn.style.display=user.isOwn?'block':'none';
+  const avEl=document.getElementById('momentViewerAvatar');
+  if(user.isOwn){
+    try{const p=await fetchNostrProfile(currentUserPubkey);avEl.innerHTML=p.picture?`<img src="${escapeAttr(p.picture)}" alt="">`:'EU'}catch{avEl.textContent='EU'}
+  }else if(user.avatarUrl)avEl.innerHTML=`<img src="${escapeAttr(user.avatarUrl)}" alt="">`;
+  else avEl.textContent=(user.avatar||'?').toString().substring(0,2).toUpperCase();
+  document.getElementById('momentProgressBar').innerHTML=`<div class="story-progress-segment"><div class="story-progress-fill" id="momentFill" style="width:0%"></div></div>`;
+  const content=document.getElementById('momentViewerContent');
+  content.querySelector('.story-viewer-media')?.remove();
+  const placeholder=document.getElementById('momentViewerPlaceholder');
+  const isVideo=slide.type==='video'||/\.(mp4|webm|mov)(\?|$)/i.test(slide.url||'');
+  if(isVideo&&slide.url){
+    placeholder.style.display='none';
+    const vid=document.createElement('video');
+    vid.className='story-viewer-media';vid.src=slide.url;vid.playsInline=true;vid.setAttribute('playsinline','');
+    content.insertBefore(vid,content.firstChild);
+    momentActiveVideo=vid;
+    const tick=()=>{
+      if(!momentActiveVideo)return;
+      const v=momentActiveVideo;
+      if(isFinite(v.duration)&&v.duration>0){
+        const pct=Math.min(100,(v.currentTime/Math.min(v.duration,MOMENT_VIDEO_MAX_SEC))*100);
+        const fill=document.getElementById('momentFill');if(fill)fill.style.width=pct+'%';
+        if(v.ended||v.currentTime>=Math.min(v.duration,MOMENT_VIDEO_MAX_SEC)-0.05){finishCurrentMomentSlide(user,slide);return}
+      }
+      momentProgressTimer=requestAnimationFrame(tick);
+    };
+    vid.onended=()=>finishCurrentMomentSlide(user,slide);
+    const p=vid.play();if(p&&p.catch)p.catch(()=>{});
+    momentProgressTimer=requestAnimationFrame(tick);
+  }else if(slide.url){
+    placeholder.style.display='none';
+    const img=document.createElement('img');
+    img.className='story-viewer-media';img.src=slide.url;img.alt='Momento';
+    content.insertBefore(img,content.firstChild);
+    const duration=5000,t0=performance.now();
+    const tick=now=>{
+      const pct=Math.min(100,((now-t0)/duration)*100);
+      const fill=document.getElementById('momentFill');if(fill)fill.style.width=pct+'%';
+      if(pct>=100){finishCurrentMomentSlide(user,slide);return}
+      momentProgressTimer=requestAnimationFrame(tick);
+    };
+    momentProgressTimer=requestAnimationFrame(tick);
+  }else{
+    placeholder.style.display='block';placeholder.textContent='Mídia indisponível';
+    setTimeout(()=>finishCurrentMomentSlide(user,slide),1500);
+  }
+}
+function finishCurrentMomentSlide(user,slide){
+  if(momentProgressTimer){cancelAnimationFrame(momentProgressTimer);momentProgressTimer=null}
+  if(momentActiveVideo){try{momentActiveVideo.pause()}catch{}momentActiveVideo=null}
+  if(!user.isOwn&&slide.eventId)markMomentViewed(slide.eventId);
+  user.slides.shift();
+  if(user.slides.length){showCurrentMoment();return}
+  currentMomentIndex++;
+  if(currentMomentIndex<currentMomentQueue.length)showCurrentMoment();
+  else notifyClose();
+}
+async function deleteCurrentOwnMoment(){
+  const user=currentMomentQueue[currentMomentIndex];
+  if(!user?.isOwn)return;
+  const slide=user.slides[0];
+  if(!slide||!confirm('Apagar este momento?'))return;
+  const sk=getPrivateKeyBytes();
+  if(!sk||!window.NostrTools)return;
+  try{
+    if(!nostrPool)nostrPool=new NostrTools.SimplePool();
+    if(slide.eventId)nostrPool.publish(NORST_RELAYS,NostrTools.finalizeEvent({kind:5,created_at:Math.floor(Date.now()/1000),tags:[['e',slide.eventId],['k',String(MOMENT_KIND)]],content:'delete moment'},sk));
+    saveOwnMoments(getOwnMoments().filter(m=>m.eventId!==slide.eventId));
+    user.slides.shift();
+    if(!user.slides.length)notifyClose();else showCurrentMoment();
+  }catch(e){console.error(e);alert('Erro ao apagar.')}
+}
+document.getElementById('momentViewerClose')?.addEventListener('click',e=>{e.stopPropagation();notifyClose()});
+document.getElementById('momentViewerDelete')?.addEventListener('click',e=>{e.stopPropagation();deleteCurrentOwnMoment()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')notifyClose()});
+
+async function loadMomentsFromNetwork(){
+  if(!window.NostrTools||!currentUserPubkey)return;
+  try{
+    if(!nostrPool)nostrPool=new NostrTools.SimplePool();
+    const authors=[...new Set([String(currentUserPubkey).toLowerCase(),...getContactPubkeys()])];
+    if(!authors.length)return;
+    const since=Math.floor(Date.now()/1000)-24*60*60;
+    const events=await nostrPool.querySync(NORST_RELAYS,{kinds:[MOMENT_KIND],authors,since,limit:150});
+    const now=Date.now(),byAuthor=new Map();
+    (events||[]).forEach(ev=>{
+      try{
+        const data=JSON.parse(ev.content||'{}');
+        if(data.lore!==1||data.type!=='moment'||!data.url)return;
+        const expTag=(ev.tags||[]).find(t=>t[0]==='expiration')?.[1];
+        const expiresAt=data.expiresAt||(expTag?Number(expTag)*1000:(ev.created_at*1000+MOMENT_MAX_TTL_MS));
+        if(now>=expiresAt)return;
+        const pk=ev.pubkey.toLowerCase();
+        if(!byAuthor.has(pk))byAuthor.set(pk,[]);
+        byAuthor.get(pk).push({url:data.url,type:data.mediaType||'image',time:data.createdAt||(ev.created_at*1000),expiresAt,eventId:ev.id,dTag:(ev.tags||[]).find(t=>t[0]==='d')?.[1]||''});
+      }catch{}
+    });
+    byAuthor.forEach((slides,pk)=>{
+      slides.sort((a,b)=>(b.time||0)-(a.time||0));
+      const trimmed=slides.slice(0,40);
+      if(pk===String(currentUserPubkey).toLowerCase())saveOwnMoments(trimmed);
+      else momentsMap.set(pk,trimmed);
+    });
+  }catch(e){console.warn(e)}
+}
+
+(async function boot(){
+  await waitForNostrTools();
+  if(!initSession()){alert('Sessão inválida');notifyClose();return}
+  const params=new URLSearchParams(location.search);
+  if(params.get('create')==='1'){
+    await openMomentCamera();
+    return;
+  }
+  await loadMomentsFromNetwork();
+  const view=params.get('view');
+  openMomentViewer(view===''||view==null?'__own__':(view==='__own__'?view:(isNaN(Number(view))?view:Number(view))));
+})();
+</script>
+</body>
+</html>
