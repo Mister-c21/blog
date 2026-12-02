@@ -231,12 +231,61 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 #igMediaModal .ig-create-btn{display:flex;align-items:center;gap:6px;padding:9px 14px;border:none;border-radius:20px;background:var(--secondary-color);color:#fff;font-size:13px;font-weight:600;cursor:pointer;flex-shrink:0;white-space:nowrap}
 #igMediaModal .ig-create-btn:active{opacity:.85}
 #igMediaModal .ig-network-hint{padding:4px 16px 10px;font-size:11px;color:#8696a0;margin:0;flex-shrink:0;background:#1f1f1f}
-#igMediaModal .ig-grid{flex:1;overflow-y:auto;padding:6px 10px 20px;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;align-content:start;min-height:0;background:#1f1f1f;-webkit-overflow-scrolling:touch}
-#igMediaModal .ig-media-item{background:#2a2a2a;border-radius:10px;overflow:hidden;aspect-ratio:1;cursor:pointer;border:none;transition:transform .12s ease}
-#igMediaModal .ig-media-item:active{transform:scale(.95)}
-#igMediaModal .ig-media-item img,#igMediaModal .ig-media-item video{width:100%;height:100%;object-fit:cover;display:block;background:#2a2a2a}
+
+/* ===== GRID FIXADO COM ESPAÇAMENTO SEMPRE PRESENTE ===== */
+#igMediaModal .ig-grid{
+  flex:1;
+  overflow-y:auto;
+  overflow-x:hidden;
+  padding:10px 12px 28px;
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:10px;
+  align-content:start;
+  min-height:0;
+  background:#1f1f1f;
+  -webkit-overflow-scrolling:touch;
+  overscroll-behavior:contain;
+}
+#igMediaModal .ig-media-item{
+  background:#2a2a2a;
+  border-radius:10px;
+  overflow:hidden;
+  aspect-ratio:1;
+  cursor:pointer;
+  border:none;
+  transition:transform .12s ease;
+  position:relative;
+  min-width:0;
+}
+#igMediaModal .ig-media-item:active{transform:scale(.96)}
+#igMediaModal .ig-media-item img,
+#igMediaModal .ig-media-item video{
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  display:block;
+  background:#2a2a2a;
+  pointer-events:none;
+}
 #igMediaModal .ig-grid::-webkit-scrollbar{width:4px}
 #igMediaModal .ig-grid::-webkit-scrollbar-thumb{background:#444;border-radius:4px}
+
+/* GIFs no chat - sem controles nativos */
+.message video.message-gif-video{
+  max-width:100%;
+  max-height:260px;
+  border-radius:10px;
+  display:block;
+  background:#111;
+  cursor:pointer;
+  outline:none;
+}
+.message video.message-gif-video::-webkit-media-controls,
+#igMediaModal .ig-media-item video::-webkit-media-controls{
+  display:none !important;
+}
+
 .message img.message-gif,.message img.message-sticker{max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111}
 @media(min-width:768px){#igMediaModal.modal-overlay{align-items:center}#igMediaModal .ig-modal-card{max-width:460px;border-radius:16px;height:min(70vh,620px)}}
 </style>
@@ -464,6 +513,43 @@ let storyQueue=[],storyUserIndex=0,storySlideIndex=0,storyProgressTimer=null,sto
 const NOTE_PLAYLISTS={'pop hits':'Pop','top hits brasil':'Brasil','rock classics':'Rock','hip hop hits':'Hip-Hop','sertanejo universitario':'Sertanejo','lofi chill':'Lo-fi','electronic dance':'EDM','mpb brazilian':'MPB'};
 const appContainer=document.getElementById('appContainer'),chatListEl=document.getElementById('chatList'),messagesContainer=document.getElementById('messagesContainer'),activeName=document.getElementById('activeName'),activeAvatar=document.getElementById('activeAvatar'),activeStatus=document.getElementById('activeStatus'),messageInput=document.getElementById('messageInput'),sendBtn=document.getElementById('sendBtn'),backBtn=document.getElementById('backBtn'),searchInput=document.getElementById('searchInput'),searchClearBtn=document.getElementById('searchClearBtn'),ellipsisBtn=document.getElementById('ellipsisBtn'),dropdownMenu=document.getElementById('dropdownMenu'),attachBtn=document.getElementById('attachBtn'),attachmentMenu=document.getElementById('attachmentMenu');
 
+/* ===== CONTROLE DE ÁUDIO DOS GIFs ===== */
+let currentlyUnmutedGif = null;
+
+function muteAllMessageGifs(){
+  document.querySelectorAll('video.message-gif-video').forEach(v=>{
+    v.muted = true;
+    v.classList.remove('unmuted');
+  });
+  currentlyUnmutedGif = null;
+}
+
+function attachGifMuteToggle(video){
+  if(!video || video.dataset.muteBound) return;
+  video.dataset.muteBound = '1';
+  video.muted = true;
+  video.controls = false;
+  video.disablePictureInPicture = true;
+  video.setAttribute('controlsList','nodownload nofullscreen noremoteplayback');
+
+  video.addEventListener('click', e=>{
+    e.stopPropagation();
+    if(currentlyUnmutedGif && currentlyUnmutedGif !== video){
+      currentlyUnmutedGif.muted = true;
+      currentlyUnmutedGif.classList.remove('unmuted');
+    }
+    video.muted = !video.muted;
+    if(video.muted){
+      video.classList.remove('unmuted');
+      currentlyUnmutedGif = null;
+    }else{
+      video.classList.add('unmuted');
+      currentlyUnmutedGif = video;
+      video.play().catch(()=>{});
+    }
+  });
+}
+
 function getNostrSession(){try{return JSON.parse(localStorage.getItem('nostr_session')||'null')}catch{return null}}
 function initNostrFromSession(){const s=getNostrSession();if(!s?.pubkey)return false;currentUserPubkey=s.pubkey;try{currentUserNpub=window.NostrTools?NostrTools.nip19.npubEncode(s.pubkey):s.pubkey}catch{currentUserNpub=s.pubkey}return true}
 function getPrivateKeyBytes(){const s=getNostrSession();if(!s?.privateKeyHex)return null;try{if(window.nostrHexToBytes)return window.nostrHexToBytes(s.privateKeyHex);const hex=s.privateKeyHex,out=new Uint8Array(hex.length/2);for(let i=0;i<out.length;i++)out[i]=parseInt(hex.substr(i*2,2),16);return out}catch{return null}}
@@ -496,7 +582,11 @@ function renderMessageContent(div,text){
   if(media.type==='gif'||media.type==='sticker'||media.type==='image'){
     const isVideo = media.mediaFormat==='video' || /\.(mp4|webm|mov)(\?|$)/i.test(media.url||'');
     if(isVideo){
-      div.innerHTML=`<video src="${escapeAttr(media.url)}" controls playsinline loop style="max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111"></video>`;
+      div.innerHTML=`<video class="message-gif-video" src="${escapeAttr(media.url)}" muted loop playsinline autoplay disablePictureInPicture controlsList="nodownload nofullscreen noremoteplayback" style="max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111"></video>`;
+      setTimeout(()=>{
+        const v = div.querySelector('video.message-gif-video');
+        if(v) attachGifMuteToggle(v);
+      },0);
     }else{
       const isGif=media.type==='gif';
       div.innerHTML=`<img src="${escapeAttr(media.url)}" alt="${isGif?'GIF':'Sticker'}" class="${isGif?'message-gif':'message-sticker'}" loading="lazy" decoding="async" onerror="this.outerHTML='[Mídia indisponível]'">`;
@@ -531,7 +621,7 @@ function stopPresenceHeartbeat(){if(presenceTimer){clearInterval(presenceTimer);
 async function startPresenceListener(){if(!window.NostrTools||!currentUserPubkey)return;if(!nostrPool)nostrPool=new NostrTools.SimplePool();if(presenceSub?.close)try{presenceSub.close()}catch{}const authors=getContactPubkeys();try{if(authors.length){(await nostrPool.querySync(PRESENCE_RELAYS,{kinds:[PRESENCE_KIND],authors,since:Math.floor(Date.now()/1000)-120,limit:80})||[]).forEach(ev=>setPresence(ev.pubkey,(ev.created_at||0)*1000));updateChatHeaderStatus()}presenceSub=nostrPool.subscribeMany(PRESENCE_RELAYS,[{kinds:[PRESENCE_KIND],since:Math.floor(Date.now()/1000)-30}],{onevent:ev=>{if(!ev?.pubkey)return;const pk=ev.pubkey.toLowerCase();if(!chatsData.some(c=>c.pubkey?.toLowerCase()===pk)&&pk!==String(currentUserPubkey||'').toLowerCase())return;setPresence(pk);updateChatHeaderStatus();scheduleListPresenceRefresh()}})}catch(e){console.error(e)}}
 setInterval(updateChatHeaderStatus,15000);
 
-function setListMode(mode){if(mode!=='story'&&mode!=='notes'&&mode!=='momentos')return;listMode=mode;document.getElementById('modeStoryBtn')?.classList.toggle('active',mode==='story');document.getElementById('modeNotesBtn')?.classList.toggle('active',mode==='notes');document.getElementById('modeMomentosBtn')?.classList.toggle('active',mode==='momentos');document.getElementById('storiesContainer')?.classList.toggle('hidden-mode',mode!=='story');document.getElementById('notesContainer')?.classList.toggle('hidden-mode',mode!=='notes');document.getElementById('momentosContainer')?.classList.toggle('hidden-mode',mode!=='momentos');if(mode==='story')renderStories();else if(mode==='notes'){renderNotes();loadNotesFromNetwork().then(()=>{if(listMode==='notes')renderNotes()})}else{renderMomentos();loadMomentsFromNetwork().then(()=>{if(listMode==='momentos')renderMomentos()})}}
+function setListMode(mode){if(mode!=='story'&&mode!=='notes'&&mode!=='momentos')return;listMode=mode;document.getElementById('modeStoryBtn')?.classList.toggle('active',mode==='story');document.getElementById('modeNotesBtn')?.classList.toggle('active',mode!=='notes');document.getElementById('modeMomentosBtn')?.classList.toggle('active',mode==='momentos');document.getElementById('storiesContainer')?.classList.toggle('hidden-mode',mode!=='story');document.getElementById('notesContainer')?.classList.toggle('hidden-mode',mode!=='notes');document.getElementById('momentosContainer')?.classList.toggle('hidden-mode',mode!=='momentos');if(mode==='story')renderStories();else if(mode==='notes'){renderNotes();loadNotesFromNetwork().then(()=>{if(listMode==='notes')renderNotes()})}else{renderMomentos();loadMomentsFromNetwork().then(()=>{if(listMode==='momentos')renderMomentos()})}}
 
 function getOwnNote(){if(!currentUserPubkey)return null;try{const n=JSON.parse(localStorage.getItem(ownNoteKey())||'null');if(n&&isNoteActive(n))return n;if(n)localStorage.removeItem(ownNoteKey());return null}catch{return null}}
 function saveOwnNote(note){try{if(note&&isNoteActive(note))localStorage.setItem(ownNoteKey(),JSON.stringify(note));else localStorage.removeItem(ownNoteKey())}catch{}}
@@ -673,18 +763,67 @@ function upsertMutualContact({pubkey,name,picture}){const pk=String(pubkey).toLo
 async function handleContactQrPayload(raw){const statusEl=document.getElementById('contactQrScanStatus');let token=String(raw||'').trim();if(token.startsWith(CONTACT_QR_PREFIX))token=token.slice(CONTACT_QR_PREFIX.length).trim();let pubkey=null;try{if(token.startsWith('npub1')&&window.NostrTools){const d=NostrTools.nip19.decode(token);if(d.type==='npub')pubkey=d.data}else if(/^[0-9a-f]{64}$/i.test(token))pubkey=token.toLowerCase()}catch{if(statusEl)statusEl.textContent='QR inválido.';return}if(!pubkey){if(statusEl)statusEl.textContent='QR inválido.';return}if(pubkey.toLowerCase()===currentUserPubkey?.toLowerCase()){alert('Não pode adicionar a si mesmo.');return}stopContactQrScanner();if(statusEl)statusEl.textContent='Adicionando...';const profile=await fetchNostrProfile(pubkey);const chat=upsertMutualContact({pubkey,name:profile.name,picture:profile.picture});let myName='',myPicture='';try{const me=await fetchNostrProfile(currentUserPubkey);myName=me.name||'';myPicture=me.picture||''}catch{}await sendNostrDm(chat,buildMediaPayload('contact_qr_mutual',{from:currentUserPubkey,npub:currentUserNpub||'',name:myName,picture:myPicture}));closeAddContactModal();switchTab('contatos');selectChat(chat.id);renderChatList();startPresenceListener();startNotesMomentsListener();loadNotesFromNetwork();loadMomentsFromNetwork()}
 function switchTab(tabName){currentTab=tabName;document.querySelectorAll('.tab-item').forEach(btn=>btn.classList.toggle('active',btn.getAttribute('data-tab')===tabName));renderChatList()}
 function renderChatList(){chatListEl.innerHTML='';const filtered=chatsData.filter(chat=>{let matchesTab=false;if(currentTab==='contatos')matchesTab=chat.type==='contatos'&&chat.status==='accepted';else if(currentTab==='bloqueados')matchesTab=chat.type==='bloqueados'||chat.status==='blocked';const q=searchQuery.toLowerCase();return matchesTab&&((chat.name||'').toLowerCase().includes(q)||(chat.lastMsg||'').toLowerCase().includes(q))});if(!filtered.length){chatListEl.innerHTML=`<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:14px">${currentTab==='bloqueados'?'Nenhum bloqueado':'Nenhum contato. Adicione via QR.'}</div>`;refreshCurrentListMode();return}filtered.forEach(chat=>{const item=document.createElement('div');item.className=`chat-item ${chat.id===currentChatId?'active':''}`;const online=chat.status==='accepted'&&isUserOnline(chat.pubkey);item.innerHTML=`<div class="avatar">${avatarHtml(chat)}</div><div class="chat-info"><div class="chat-name">${escapeAttr(chat.name||'')}${online?'<span class="online-dot"></span>':''}${chat.pinned?' <i class="fa-solid fa-thumbtack" style="font-size:11px;color:var(--secondary-color)"></i>':''}</div><div class="chat-last-msg">${escapeAttr(chat.lastMsg||'')}</div></div>`;item.addEventListener('click',()=>selectChat(chat.id));chatListEl.appendChild(item)});refreshCurrentListMode()}
-function selectChat(id){if(activeChatAudio){activeChatAudio.pause();activeChatAudio=null}currentChatId=id;const chat=chatsData.find(c=>c.id===id);if(!chat)return;activeName.textContent=chat.name;activeAvatar.innerHTML=avatarHtml(chat);activeStatus.textContent=statusLabelForChat(chat);activeStatus.style.color=(chat.status==='accepted'&&isUserOnline(chat.pubkey))?'var(--online)':'';document.getElementById('pinText').textContent=chat.pinned?'Desfixar contato':'Fixar contato';document.getElementById('blockText').textContent=(chat.type==='bloqueados'||chat.status==='blocked')?'Desbloquear':'Bloquear';messagesContainer.style.justifyContent='flex-start';messagesContainer.style.alignItems='stretch';messagesContainer.innerHTML='';setInputLocked(!canMessageChat(chat));(chat.messages||[]).forEach(msg=>{const media=tryParseMediaPayload(msg.text||'');if(media&&media.type==='contact_qr_mutual')return;const div=document.createElement('div');div.className=`message ${msg.sender}`;if(media)renderMessageContent(div,msg.text);else if(msg.isHtml&&msg.content)div.innerHTML=msg.content;else div.textContent=msg.displayText||msg.text||'';if(div.style.display==='none')return;messagesContainer.appendChild(div)});messagesContainer.scrollTop=messagesContainer.scrollHeight;if(window.innerWidth<=767)appContainer.classList.add('mobile-show-chat');else appContainer.classList.add('desktop-has-chat');renderChatList()}
-backBtn.addEventListener('click',()=>{if(activeChatAudio){activeChatAudio.pause();activeChatAudio=null}appContainer.classList.remove('mobile-show-chat','desktop-has-chat');currentChatId=null;setInputLocked(false);activeName.textContent='Bem-vindo';activeAvatar.innerHTML='<i class="fa-solid fa-user"></i>';activeStatus.textContent='offline';dropdownMenu.classList.remove('show');attachmentMenu.classList.remove('show');messagesContainer.style.justifyContent='center';messagesContainer.style.alignItems='center';messagesContainer.innerHTML='<div style="text-align:center;color:var(--text-muted);font-size:15px">Selecione um contato para conversar</div>';renderChatList()});
+function selectChat(id){
+  muteAllMessageGifs();
+  if(activeChatAudio){activeChatAudio.pause();activeChatAudio=null}
+  currentChatId=id;
+  const chat=chatsData.find(c=>c.id===id);
+  if(!chat)return;
+  activeName.textContent=chat.name;
+  activeAvatar.innerHTML=avatarHtml(chat);
+  activeStatus.textContent=statusLabelForChat(chat);
+  activeStatus.style.color=(chat.status==='accepted'&&isUserOnline(chat.pubkey))?'var(--online)':'';
+  document.getElementById('pinText').textContent=chat.pinned?'Desfixar contato':'Fixar contato';
+  document.getElementById('blockText').textContent=(chat.type==='bloqueados'||chat.status==='blocked')?'Desbloquear':'Bloquear';
+  messagesContainer.style.justifyContent='flex-start';
+  messagesContainer.style.alignItems='stretch';
+  messagesContainer.innerHTML='';
+  setInputLocked(!canMessageChat(chat));
+  (chat.messages||[]).forEach(msg=>{
+    const media=tryParseMediaPayload(msg.text||'');
+    if(media&&media.type==='contact_qr_mutual')return;
+    const div=document.createElement('div');
+    div.className=`message ${msg.sender}`;
+    if(media)renderMessageContent(div,msg.text);
+    else if(msg.isHtml&&msg.content)div.innerHTML=msg.content;
+    else div.textContent=msg.displayText||msg.text||'';
+    if(div.style.display==='none')return;
+    messagesContainer.appendChild(div);
+  });
+  messagesContainer.scrollTop=messagesContainer.scrollHeight;
+  if(window.innerWidth<=767)appContainer.classList.add('mobile-show-chat');
+  else appContainer.classList.add('desktop-has-chat');
+  renderChatList();
+}
+backBtn.addEventListener('click',()=>{
+  muteAllMessageGifs();
+  if(activeChatAudio){activeChatAudio.pause();activeChatAudio=null}
+  appContainer.classList.remove('mobile-show-chat','desktop-has-chat');
+  currentChatId=null;
+  setInputLocked(false);
+  activeName.textContent='Bem-vindo';
+  activeAvatar.innerHTML='<i class="fa-solid fa-user"></i>';
+  activeStatus.textContent='offline';
+  dropdownMenu.classList.remove('show');
+  attachmentMenu.classList.remove('show');
+  messagesContainer.style.justifyContent='center';
+  messagesContainer.style.alignItems='center';
+  messagesContainer.innerHTML='<div style="text-align:center;color:var(--text-muted);font-size:15px">Selecione um contato para conversar</div>';
+  renderChatList();
+});
 ellipsisBtn.addEventListener('click',e=>{e.stopPropagation();attachmentMenu.classList.remove('show');if(currentChatId!==null)dropdownMenu.classList.toggle('show')});
 attachBtn.addEventListener('click',e=>{e.stopPropagation();dropdownMenu.classList.remove('show');if(currentChatId!==null)attachmentMenu.classList.toggle('show')});
 window.addEventListener('click',()=>{dropdownMenu.classList.remove('show');attachmentMenu.classList.remove('show')});
 function togglePinChat(){const chat=chatsData.find(c=>c.id===currentChatId);if(!chat)return;chat.pinned=!chat.pinned;saveChatsLocal();selectChat(currentChatId)}
 function toggleBlockChat(){const chat=chatsData.find(c=>c.id===currentChatId);if(!chat)return;if(chat.type==='bloqueados'||chat.status==='blocked'){chat.type='contatos';chat.status='accepted';currentTab='contatos'}else{chat.type='bloqueados';chat.status='blocked';currentTab='bloqueados'}saveChatsLocal();switchTab(currentTab);selectChat(currentChatId)}
-function deleteChat(){if(currentChatId==null)return;if(activeChatAudio){activeChatAudio.pause();activeChatAudio=null}chatsData=chatsData.filter(c=>c.id!==currentChatId);saveChatsLocal();currentChatId=null;appContainer.classList.remove('mobile-show-chat','desktop-has-chat');setInputLocked(false);activeName.textContent='Bem-vindo';activeAvatar.innerHTML='<i class="fa-solid fa-user"></i>';messagesContainer.style.justifyContent='center';messagesContainer.style.alignItems='center';messagesContainer.innerHTML='<div style="text-align:center;color:var(--text-muted);font-size:15px">Selecione um contato para conversar</div>';renderChatList()}
+function deleteChat(){if(currentChatId==null)return;muteAllMessageGifs();if(activeChatAudio){activeChatAudio.pause();activeChatAudio=null}chatsData=chatsData.filter(c=>c.id!==currentChatId);saveChatsLocal();currentChatId=null;appContainer.classList.remove('mobile-show-chat','desktop-has-chat');setInputLocked(false);activeName.textContent='Bem-vindo';activeAvatar.innerHTML='<i class="fa-solid fa-user"></i>';messagesContainer.style.justifyContent='center';messagesContainer.style.alignItems='center';messagesContainer.innerHTML='<div style="text-align:center;color:var(--text-muted);font-size:15px">Selecione um contato para conversar</div>';renderChatList()}
 function handleAttachmentSelection(type){attachmentMenu.classList.remove('show');const chat=chatsData.find(c=>c.id===currentChatId);if(!canMessageChat(chat))return;if(type==='GIF')openIgMediaModal('gif');else if(type==='Sticky')openIgMediaModal('sticker');else if(type==='Imagem'||type==='Vídeo do YouTube'){activeAttachmentType=type;document.getElementById('urlModalTitle').textContent=type==='Imagem'?'URL da Imagem':'URL do YouTube';document.getElementById('urlInput').value='';document.getElementById('urlModal').classList.add('show')}else if(type==='Música')openMusicModal()}
 function goToCreateGifSticker(){closeIgMediaModal();const q=igCurrentType==='sticker'?'?type=sticker':'?type=gif';window.location.href=GIF_STICKER_CREATE_PAGE+q}
 function openIgMediaModal(type){igCurrentType=type==='sticker'?'sticker':'gif';document.getElementById('igMediaModal').classList.add('show');document.getElementById('igSearchInput').value='';document.getElementById('igModalTitle').textContent=igCurrentType==='gif'?'Selecionar GIF':'Selecionar Sticker';document.getElementById('tabGifBtn').classList.toggle('active',igCurrentType==='gif');document.getElementById('tabStickerBtn').classList.toggle('active',igCurrentType==='sticker');loadNetworkMedia(igCurrentType,'')}
-function closeIgMediaModal(){document.getElementById('igMediaModal').classList.remove('show')}
+function closeIgMediaModal(){
+  muteAllMessageGifs();
+  document.getElementById('igMediaModal').classList.remove('show');
+}
 function switchIgTab(type){igCurrentType=type==='sticker'?'sticker':'gif';document.getElementById('igModalTitle').textContent=igCurrentType==='gif'?'Selecionar GIF':'Selecionar Sticker';document.getElementById('tabGifBtn').classList.toggle('active',igCurrentType==='gif');document.getElementById('tabStickerBtn').classList.toggle('active',igCurrentType==='sticker');loadNetworkMedia(igCurrentType,document.getElementById('igSearchInput').value.trim())}
 document.getElementById('igSearchInput')?.addEventListener('input',e=>{clearTimeout(igSearchTimeout);igSearchTimeout=setTimeout(()=>loadNetworkMedia(igCurrentType,e.target.value.trim()),400)});
 
@@ -714,51 +853,116 @@ async function loadNetworkMedia(type, query) {
           const title = String(data.title || '').toLowerCase();
           const q = (query || '').toLowerCase();
           if (q && !title.includes(q) && !String(data.url).toLowerCase().includes(q)) return;
-          items.push({url: data.url,title: data.title || '',time: data.createdAt || (ev.created_at * 1000),pubkey: ev.pubkey,eventId: ev.id,mediaFormat: data.mediaFormat || (/\.(mp4|webm|mov)(\?|$)/i.test(data.url) ? 'video' : 'gif')});
+          items.push({
+            url: data.url,
+            title: data.title || '',
+            time: data.createdAt || (ev.created_at * 1000),
+            pubkey: ev.pubkey,
+            eventId: ev.id,
+            mediaFormat: data.mediaFormat || (/\.(mp4|webm|mov)(\?|$)/i.test(data.url) ? 'video' : 'gif')
+          });
         } catch {}
       });
       items.sort((a, b) => (b.time || 0) - (a.time || 0));
     }
-  } catch (e) {console.warn('loadNetworkMedia', e)}
+  } catch (e) { console.warn('loadNetworkMedia', e); }
+
   grid.innerHTML = '';
   if (!items.length) {
     grid.innerHTML = `<div style="grid-column:span 3;text-align:center;padding:28px 16px;color:#8696a0;font-size:13px;line-height:1.5">Nenhum ${type === 'sticker' ? 'sticker' : 'GIF'} na rede ainda.<br>Toque em <strong>Criar</strong> para publicar o primeiro.</div>`;
     return;
   }
+
   items.slice(0, 60).forEach(item => {
     const el = document.createElement('div');
     el.className = 'ig-media-item';
     el.title = item.title || '';
     const isVideo = item.mediaFormat === 'video' || /\.(mp4|webm|mov)(\?|$)/i.test(item.url);
+
     if (isVideo) {
-      el.innerHTML = `<video src="${escapeAttr(item.url)}" muted loop playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;background:#111" onmouseenter="this.play()" onmouseleave="this.pause();this.currentTime=0"></video>`;
+      el.innerHTML = `
+        <video src="${escapeAttr(item.url)}"
+               muted loop playsinline preload="metadata"
+               disablePictureInPicture
+               controlsList="nodownload nofullscreen noremoteplayback"
+               style="width:100%;height:100%;object-fit:cover;display:block;background:#111">
+        </video>
+        <div style="position:absolute;bottom:4px;right:4px;background:rgba(0,0,0,.55);color:#fff;font-size:10px;padding:2px 5px;border-radius:8px;pointer-events:none">♪</div>
+      `;
+      const vid = el.querySelector('video');
+      let longPressed = false;
+      let pressTimer = null;
+
+      el.addEventListener('pointerdown', () => {
+        longPressed = false;
+        pressTimer = setTimeout(() => {
+          longPressed = true;
+          muteAllMessageGifs();
+          vid.muted = false;
+          vid.play().catch(()=>{});
+          currentlyUnmutedGif = vid;
+        }, 450);
+      });
+      el.addEventListener('pointerup', () => clearTimeout(pressTimer));
+      el.addEventListener('pointerleave', () => clearTimeout(pressTimer));
+      el.addEventListener('pointercancel', () => clearTimeout(pressTimer));
+
+      el.addEventListener('click', e => {
+        if (longPressed) {
+          e.preventDefault();
+          e.stopPropagation();
+          longPressed = false;
+          return;
+        }
+        sendIgMediaMessage(item.url, type, item.mediaFormat, true);
+      });
     } else {
       el.innerHTML = `<img src="${escapeAttr(item.url)}" alt="" loading="lazy" decoding="async" class="${type === 'gif' ? 'ig-gif' : 'ig-sticker'}" onerror="this.parentNode.style.display='none'">`;
+      el.onclick = () => sendIgMediaMessage(item.url, type, item.mediaFormat);
     }
-    el.onclick = () => sendIgMediaMessage(item.url, type, item.mediaFormat);
     grid.appendChild(el);
   });
 }
 
-function sendIgMediaMessage(url, type, mediaFormat = null) {
+function sendIgMediaMessage(url, type, mediaFormat = null, forceMute = true) {
   const chat = chatsData.find(c => c.id === currentChatId);
   if (!canMessageChat(chat)) return;
   const mediaType = type === 'gif' ? 'gif' : 'sticker';
   const isVideo = mediaFormat === 'video' || /\.(mp4|webm|mov)(\?|$)/i.test(url);
-  const payload = buildMediaPayload(mediaType, {url,mediaFormat: isVideo ? 'video' : (mediaType === 'gif' ? 'gif' : 'image')});
+
+  const payload = buildMediaPayload(mediaType, {
+    url,
+    mediaFormat: isVideo ? 'video' : (mediaType === 'gif' ? 'gif' : 'image')
+  });
+
   let contentHtml;
   if (isVideo) {
-    contentHtml = `<video src="${escapeAttr(url)}" controls playsinline loop style="max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111"></video>`;
+    contentHtml = `
+      <video class="message-gif-video"
+             src="${escapeAttr(url)}"
+             muted loop playsinline autoplay
+             disablePictureInPicture
+             controlsList="nodownload nofullscreen noremoteplayback"
+             style="max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111">
+      </video>`;
   } else {
     contentHtml = `<img src="${escapeAttr(url)}" alt="${mediaType === 'gif' ? 'GIF' : 'Sticker'}" class="${mediaType === 'gif' ? 'message-gif' : 'message-sticker'}" loading="lazy" decoding="async">`;
   }
-  chat.messages.push({sender: 'sent',isHtml: true,content: contentHtml,text: payload});
+
+  chat.messages.push({sender: 'sent', isHtml: true, content: contentHtml, text: payload});
   chat.lastMsg = `Você: ${mediaType === 'gif' ? '[GIF]' : '[Sticker]'}`;
   saveChatsLocal();
+
   const div = document.createElement('div');
   div.className = 'message sent';
   div.innerHTML = contentHtml;
   messagesContainer.appendChild(div);
+
+  if (isVideo) {
+    const vid = div.querySelector('video.message-gif-video');
+    if (vid) attachGifMuteToggle(vid);
+  }
+
   closeIgMediaModal();
   messagesContainer.scrollTop = messagesContainer.scrollHeight;
   renderChatList();
