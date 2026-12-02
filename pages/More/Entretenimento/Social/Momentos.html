@@ -23,8 +23,8 @@ html,body{height:100%;height:100dvh;overflow:hidden;background:#000;color:#fff}
 .moment-cam-mode{display:flex;gap:16px;font-size:13px;font-weight:600;color:rgba(255,255,255,.5)}
 .moment-cam-mode span{cursor:pointer}.moment-cam-mode span.active{color:#fff}
 .moment-cam-preview-wrap{flex:1;display:flex;align-items:center;justify-content:center;width:100%;min-height:0;padding:12px 0}
-.moment-cam-preview{width:min(92vw,420px);aspect-ratio:1;border-radius:28px;overflow:hidden;background:#111;position:relative;box-shadow:0 0 0 1px rgba(255,255,255,.08)}
-.moment-cam-preview video{width:100%;height:100%;object-fit:cover;display:block}
+.moment-cam-preview{width:min(92vw,420px);aspect-ratio:1;border-radius:28px;overflow:hidden;background:#111;position:relative;box-shadow:0 0 0 1px rgba(255,255,255,.08);touch-action:none}
+.moment-cam-preview video{width:100%;height:100%;object-fit:cover;display:block;transform-origin:center center}
 .moment-cam-hint{color:rgba(255,255,255,.75);font-size:14px;text-align:center;line-height:1.4;padding:0 24px;max-width:320px}
 .moment-cam-bottom{display:flex;flex-direction:column;align-items:center;gap:16px;width:100%;padding-top:8px}
 .moment-cam-shutter{width:72px;height:72px;border-radius:50%;border:4px solid #fff;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
@@ -34,6 +34,9 @@ html,body{height:100%;height:100dvh;overflow:hidden;background:#000;color:#fff}
 .moment-cam-shutter:disabled{opacity:.5}
 .moment-cam-timer{color:#e74c3c;font-weight:700;font-size:15px;min-height:20px}
 .moment-cam-flip{position:absolute;bottom:12px;right:12px;background:rgba(0,0,0,.45);border:none;color:#fff;width:40px;height:40px;border-radius:50%;cursor:pointer;font-size:16px}
+.moment-cam-caption-btn{position:absolute;bottom:12px;left:12px;background:rgba(0,0,0,.45);border:none;color:#fff;width:40px;height:40px;border-radius:50%;cursor:pointer;font-size:16px;display:none}
+.moment-cam-filter-name{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.55);color:#fff;font-size:13px;font-weight:600;padding:4px 12px;border-radius:20px;pointer-events:none;opacity:0;transition:opacity .25s}
+.moment-cam-filter-name.show{opacity:1}
 .qr-status{font-size:12px;color:var(--text-muted);text-align:center}
 .story-viewer{position:relative;width:100%;height:100%;height:100dvh;max-width:100%;background:#000;display:flex;flex-direction:column;overflow:hidden}
 .story-progress-bar{display:flex;gap:4px;padding:10px 12px 6px;position:absolute;top:0;left:0;right:0;z-index:10;padding-top:max(10px,env(safe-area-inset-top))}
@@ -51,6 +54,17 @@ html,body{height:100%;height:100dvh;overflow:hidden;background:#000;color:#fff}
 .story-viewer-media{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;user-select:none}
 .story-viewer-placeholder{color:rgba(255,255,255,.6);font-size:15px;text-align:center;padding:24px}
 @media(min-width:768px){.story-viewer{max-width:420px;max-height:90dvh;margin:auto;border-radius:12px}}
+/* Caption modal */
+.caption-modal{display:none;position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.75);align-items:center;justify-content:center;padding:20px}
+.caption-modal.show{display:flex}
+.caption-box{background:#1a1a1a;border-radius:16px;padding:20px;width:100%;max-width:340px}
+.caption-box h3{font-size:16px;margin-bottom:12px;color:#fff}
+.caption-box input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid #333;background:#111;color:#fff;font-size:15px;outline:none}
+.caption-box input:focus{border-color:#6c5ce7}
+.caption-actions{display:flex;gap:10px;margin-top:16px}
+.caption-actions button{flex:1;padding:11px;border:none;border-radius:10px;font-weight:600;cursor:pointer;font-size:14px}
+.caption-cancel{background:#333;color:#fff}
+.caption-ok{background:#6c5ce7;color:#fff}
 </style>
 </head>
 <body>
@@ -65,9 +79,11 @@ html,body{height:100%;height:100dvh;overflow:hidden;background:#000;color:#fff}
     <span style="width:40px"></span>
   </div>
   <div class="moment-cam-preview-wrap">
-    <div class="moment-cam-preview">
+    <div class="moment-cam-preview" id="momentCamPreview">
       <video id="momentCamVideo" playsinline muted autoplay></video>
       <canvas id="momentCamCanvas" style="display:none"></canvas>
+      <div class="moment-cam-filter-name" id="momentFilterName">Normal</div>
+      <button type="button" class="moment-cam-caption-btn" id="momentCaptionBtn" onclick="openCaptionModal()" title="Adicionar legenda"><i class="fa-solid fa-font"></i></button>
       <button type="button" class="moment-cam-flip" onclick="flipMomentCamera()" title="Virar"><i class="fa-solid fa-camera-rotate"></i></button>
     </div>
   </div>
@@ -76,6 +92,18 @@ html,body{height:100%;height:100dvh;overflow:hidden;background:#000;color:#fff}
     <div class="moment-cam-timer" id="momentCamTimer"></div>
     <button type="button" class="moment-cam-shutter" id="momentCamShutter" onclick="onMomentShutter()"><span class="moment-cam-shutter-inner"></span></button>
     <p id="momentCamStatus" class="qr-status" style="color:rgba(255,255,255,.6);min-height:18px"></p>
+  </div>
+</div>
+
+<!-- Modal de legenda -->
+<div class="caption-modal" id="captionModal">
+  <div class="caption-box">
+    <h3>Adicionar legenda</h3>
+    <input type="text" id="captionInput" placeholder="Ex: TE ENSINANDO A LEGENDAR" maxlength="40">
+    <div class="caption-actions">
+      <button type="button" class="caption-cancel" onclick="closeCaptionModal()">Cancelar</button>
+      <button type="button" class="caption-ok" onclick="applyCaption()">Aplicar</button>
+    </div>
   </div>
 </div>
 
@@ -107,6 +135,132 @@ let momentCamStream=null, momentCamFacing='user', momentCamMode='photo';
 let momentRecorder=null, momentRecordChunks=[], momentRecordTimer=null, momentRecordSeconds=0, momentIsRecording=false;
 let momentsMap=new Map(), momentProgressTimer=null, momentActiveVideo=null;
 let currentMomentQueue=[], currentMomentIndex=0;
+
+/* ========== FILTROS + ZOOM + LEGENDA ========== */
+const FILTERS = [
+  {name:'Normal',     css:'none'},
+  {name:'P&B',        css:'grayscale(1)'},
+  {name:'Sépia',      css:'sepia(0.85)'},
+  {name:'Contraste',  css:'contrast(1.35) brightness(1.05)'},
+  {name:'Vibrante',   css:'saturate(1.7) contrast(1.1)'},
+  {name:'Frio',       css:'hue-rotate(195deg) saturate(1.2)'},
+  {name:'Quente',     css:'sepia(0.35) saturate(1.4) brightness(1.05)'}
+];
+let currentFilterIndex = 0;
+let currentZoom = 1;
+let currentCaption = '';
+
+let touchStartX = 0, touchStartY = 0, touchStartZoom = 1;
+let isSwiping = false;
+
+function applyFilterAndZoom(){
+  const video = document.getElementById('momentCamVideo');
+  if(!video) return;
+  video.style.filter = FILTERS[currentFilterIndex].css;
+  video.style.transform = `scale(${currentZoom})`;
+}
+
+function showFilterName(){
+  const el = document.getElementById('momentFilterName');
+  if(!el) return;
+  el.textContent = FILTERS[currentFilterIndex].name;
+  el.classList.add('show');
+  clearTimeout(el._hideTimer);
+  el._hideTimer = setTimeout(()=> el.classList.remove('show'), 900);
+}
+
+function setupGestures(){
+  const preview = document.getElementById('momentCamPreview');
+  if(!preview) return;
+
+  preview.addEventListener('touchstart', e=>{
+    if(e.touches.length !== 1) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+    touchStartZoom = currentZoom;
+    isSwiping = true;
+  }, {passive:true});
+
+  preview.addEventListener('touchmove', e=>{
+    if(!isSwiping || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - touchStartX;
+    const dy = e.touches[0].clientY - touchStartY;
+
+    // Vertical swipe = zoom
+    if(Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8){
+      e.preventDefault();
+      const zoomDelta = -dy / 180; // up = zoom in
+      currentZoom = Math.min(2.8, Math.max(1, touchStartZoom + zoomDelta));
+      applyFilterAndZoom();
+    }
+  }, {passive:false});
+
+  preview.addEventListener('touchend', e=>{
+    if(!isSwiping) return;
+    isSwiping = false;
+    const dx = (e.changedTouches[0]?.clientX || 0) - touchStartX;
+    const dy = (e.changedTouches[0]?.clientY || 0) - touchStartY;
+
+    // Horizontal swipe = change filter
+    if(Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)){
+      if(dx < 0){
+        currentFilterIndex = (currentFilterIndex + 1) % FILTERS.length;
+      } else {
+        currentFilterIndex = (currentFilterIndex - 1 + FILTERS.length) % FILTERS.length;
+      }
+      applyFilterAndZoom();
+      showFilterName();
+    }
+  });
+}
+
+function openCaptionModal(){
+  document.getElementById('captionInput').value = currentCaption;
+  document.getElementById('captionModal').classList.add('show');
+  setTimeout(()=> document.getElementById('captionInput').focus(), 50);
+}
+function closeCaptionModal(){
+  document.getElementById('captionModal').classList.remove('show');
+}
+function applyCaption(){
+  currentCaption = document.getElementById('captionInput').value.trim().toUpperCase();
+  closeCaptionModal();
+}
+
+/* Desenha texto curvado (estilo da imagem de exemplo) */
+function drawCurvedCaption(ctx, text, canvasW, canvasH){
+  if(!text) return;
+  const radius = Math.min(canvasW, canvasH) * 0.42;
+  const centerX = canvasW / 2;
+  const centerY = canvasH / 2 + 10;
+
+  ctx.save();
+  ctx.font = `bold ${Math.max(22, canvasW * 0.055)}px "Segoe UI", Arial, sans-serif`;
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+  ctx.lineWidth = 4;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Desenha o texto ao longo de um arco superior
+  const totalAngle = Math.min(2.4, text.length * 0.11);
+  const startAngle = -Math.PI/2 - totalAngle/2;
+
+  for(let i = 0; i < text.length; i++){
+    const char = text[i];
+    const angle = startAngle + (i / (text.length - 1 || 1)) * totalAngle;
+    const x = centerX + radius * Math.cos(angle);
+    const y = centerY + radius * Math.sin(angle);
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle + Math.PI/2);
+    ctx.strokeText(char, 0, 0);
+    ctx.fillText(char, 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+}
 
 function notifyClose(){
   stopMomentRecording(false);
@@ -280,13 +434,17 @@ async function openMomentCamera(){
   document.getElementById('momentViewerOverlay').classList.remove('show');
   document.getElementById('momentCamStatus').textContent='';
   document.getElementById('momentCamTimer').textContent='';
+  currentFilterIndex = 0;
+  currentZoom = 1;
+  currentCaption = '';
   setMomentCamMode('photo');
   await startMomentCamStream();
+  setupGestures();
 }
 function stopMomentCamStream(){
   if(momentCamStream){momentCamStream.getTracks().forEach(t=>t.stop());momentCamStream=null}
   const v=document.getElementById('momentCamVideo');
-  if(v)v.srcObject=null;
+  if(v){v.srcObject=null; v.style.filter='none'; v.style.transform='scale(1)';}
 }
 async function startMomentCamStream(){
   stopMomentCamStream();
@@ -299,6 +457,7 @@ async function startMomentCamStream(){
     const v=document.getElementById('momentCamVideo');
     v.srcObject=momentCamStream;
     await v.play();
+    applyFilterAndZoom();
     if(statusEl)statusEl.textContent='';
   }catch(e){
     console.error(e);
@@ -312,6 +471,9 @@ function setMomentCamMode(mode){
   momentCamMode=mode==='video'?'video':'photo';
   document.getElementById('momentModePhoto')?.classList.toggle('active',momentCamMode==='photo');
   document.getElementById('momentModeVideo')?.classList.toggle('active',momentCamMode==='video');
+  // Mostra botão de legenda só no modo foto
+  const btn = document.getElementById('momentCaptionBtn');
+  if(btn) btn.style.display = momentCamMode === 'photo' ? 'block' : 'none';
   if(momentCamStream)startMomentCamStream();
 }
 function onMomentShutter(){
@@ -323,8 +485,28 @@ function captureMomentPhoto(){
   if(!video||!video.videoWidth)return;
   canvas.width=video.videoWidth;canvas.height=video.videoHeight;
   const ctx=canvas.getContext('2d');
-  if(momentCamFacing==='user'){ctx.translate(canvas.width,0);ctx.scale(-1,1)}
-  ctx.drawImage(video,0,0);
+
+  // Aplica zoom
+  const zw = canvas.width / currentZoom;
+  const zh = canvas.height / currentZoom;
+  const sx = (canvas.width - zw) / 2;
+  const sy = (canvas.height - zh) / 2;
+
+  ctx.save();
+  if(momentCamFacing==='user'){
+    ctx.translate(canvas.width,0);
+    ctx.scale(-1,1);
+  }
+  // Aplica filtro via CSS filter no contexto (drawImage com filtro)
+  ctx.filter = FILTERS[currentFilterIndex].css;
+  ctx.drawImage(video, sx, sy, zw, zh, 0, 0, canvas.width, canvas.height);
+  ctx.restore();
+
+  // Desenha legenda curva
+  if(currentCaption){
+    drawCurvedCaption(ctx, currentCaption, canvas.width, canvas.height);
+  }
+
   canvas.toBlob(async blob=>{
     if(!blob){alert('Falha ao capturar.');return}
     const file=new File([blob],'moment-'+Date.now()+'.jpg',{type:'image/jpeg'});
