@@ -522,6 +522,26 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 (function(){const L='./Social.html';if(localStorage.getItem('isLoggedIn')!=='true'||!localStorage.getItem('nostr_session')){window.location.replace(L);return}try{const p=JSON.parse(localStorage.getItem('nostr_session'));if(!p.privateKeyHex||!p.pubkey)throw 0}catch{localStorage.removeItem('isLoggedIn');localStorage.removeItem('nostr_session');window.location.replace(L)}})();
 function goBackToNetwork(){window.location.href='../Social.html'}
 const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'],PRESENCE_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.snort.social'],PRESENCE_KIND=29333,PRESENCE_INTERVAL_MS=45000,PRESENCE_TTL_MS=90000,GIPHY_API_KEY='SUA_CHAVE_GIPHY_AQUI',STORY_CREATE_PAGE='./StoryCreate.html',GIF_STICKER_CREATE_PAGE='./GifStickerCreate.html',CUSTOM_MEDIA_KIND=30078,STORY_IMAGE_DURATION_MS=5000,STORY_MAX_TTL_MS=24*60*60*1000,CONTACT_QR_PREFIX='loresocial-contact:',CHATS_STORAGE_PREFIX='loresocial_chats_',STORY_KIND=30078,NOTE_KIND=30078,NOTE_MAX_TTL_MS=24*60*60*1000,NOTE_MAX_LEN=60,MOMENT_KIND=30078,MOMENT_MAX_TTL_MS=24*60*60*1000,MOMENT_VIDEO_MAX_SEC=30,QR_BG_D_TAG='loresocial-qr-bg',OPEN_EMOJI_API_URL='https://emoji-api.com/emojis';
+const FALLBACK_EMOJIS=[
+  {character:'😀',unicodeName:'grinning face',keywords:['smile','happy','alegre','sorriso']},
+  {character:'😂',unicodeName:'face with tears of joy',keywords:['laugh','lol','risada','chorar']},
+  {character:'🥰',unicodeName:'smiling face with hearts',keywords:['love','amor','coracao','fofo']},
+  {character:'😎',unicodeName:'smiling face with sunglasses',keywords:['cool','oculos','maneiro']},
+  {character:'🤔',unicodeName:'thinking face',keywords:['think','pensando','duvida']},
+  {character:'😭',unicodeName:'loudly crying face',keywords:['cry','sad','triste','chorando']},
+  {character:'🔥',unicodeName:'fire',keywords:['fire','fogo','top','quente']},
+  {character:'❤️',unicodeName:'red heart',keywords:['heart','love','coracao','amor']},
+  {character:'👍',unicodeName:'thumbs up',keywords:['like','ok','joinha','sim']},
+  {character:'🙏',unicodeName:'folded hands',keywords:['please','thanks','obrigado','oracao']},
+  {character:'🎉',unicodeName:'party popper',keywords:['party','festa','parabens']},
+  {character:'✨',unicodeName:'sparkles',keywords:['sparkles','brilho','magia']},
+  {character:'🙌',unicodeName:'raising hands',keywords:['celebrate','hooray','aeba']},
+  {character:'👏',unicodeName:'clapping hands',keywords:['clap','palmas','mandou bem']},
+  {character:'🤩',unicodeName:'star struck',keywords:['star','wow','incrivel']},
+  {character:'😴',unicodeName:'sleeping face',keywords:['sleep','sono','dormindo']},
+  {character:'😡',unicodeName:'enraged face',keywords:['angry','bravo','raiva']},
+  {character:'🤝',unicodeName:'handshake',keywords:['deal','parceria','combinado']}
+];
 let chatsData=[],currentTab='contatos',currentChatId=null,searchQuery='',activeAttachmentType=null,musicSearchTimeout=null,activePreviewAudio=null,activeChatAudio=null,igCurrentType='gif',igSearchTimeout=null,openEmojiCache=null,nostrPool=null,currentUserPubkey=null,currentUserNpub=null,dmSubscription=null,presenceSub=null,presenceTimer=null,presenceListRefreshTimer=null,notesMomentsSub=null;
 const presenceMap=new Map(),seenMessageIds=new Set();
 let storyQueue=[],storyUserIndex=0,storySlideIndex=0,storyProgressTimer=null,storyProgressStart=0,storyPaused=false,storyActiveVideo=null,contactQrScanStream=null,contactQrScanRaf=null,notesMap=new Map(),viewingNotePubkey=null,listMode='story',pendingNoteMusic=null,noteMusicSearchTimeout=null,activeNotePreviewAudio=null,activeNoteViewerAudio=null,noteMusicCurrentPlaylist='pop hits',momentsMap=new Map();
@@ -876,29 +896,14 @@ document.getElementById('igSearchInput')?.addEventListener('input',e=>{
   },300);
 });
 
-async function loadOpenEmojis(query){
-  const grid=document.getElementById('igGridContainer');
-  if(!grid)return;
-  if(!openEmojiCache){
-    grid.innerHTML=`<div style="grid-column:1 / -1;text-align:center;padding:24px;color:#8696a0">Carregando emojis…</div>`;
-    try{
-      const res=await fetch(OPEN_EMOJI_API_URL);
-      if(!res.ok)throw new Error('HTTP '+res.status);
-      const data=await res.json();
-      openEmojiCache=Array.isArray(data)?data.filter(item=>item&&item.character):[];
-    }catch(e){
-      console.warn('loadOpenEmojis',e);
-      grid.innerHTML=`<div style="grid-column:1 / -1;text-align:center;padding:28px 16px;color:#8696a0;font-size:13px">Não foi possível carregar os emojis da Open Emoji API.</div>`;
-      return;
-    }
-  }
+function renderEmojiListIntoGrid(grid, list, query){
   const q=(query||'').trim().toLowerCase();
-  const filtered=q?openEmojiCache.filter(item=>{
+  const filtered=q?list.filter(item=>{
     const name=String(item.unicodeName||item.slug||'').toLowerCase();
     const group=String(item.group||item.subGroup||'').toLowerCase();
     const kw=Array.isArray(item.keywords)?item.keywords.join(' ').toLowerCase():'';
-    return item.character.includes(q)||name.includes(q)||group.includes(q)||kw.includes(q);
-  }):openEmojiCache;
+    return String(item.character||'').includes(q)||name.includes(q)||group.includes(q)||kw.includes(q);
+  }):list;
 
   grid.innerHTML='';
   if(!filtered.length){
@@ -914,6 +919,25 @@ async function loadOpenEmojis(query){
     el.onclick=()=>insertEmojiIntoMessage(item.character);
     grid.appendChild(el);
   });
+}
+
+async function loadOpenEmojis(query){
+  const grid=document.getElementById('igGridContainer');
+  if(!grid)return;
+  if(!openEmojiCache){
+    grid.innerHTML=`<div style="grid-column:1 / -1;text-align:center;padding:24px;color:#8696a0">Carregando emojis…</div>`;
+    try{
+      const res=await fetch(OPEN_EMOJI_API_URL);
+      if(!res.ok)throw new Error('HTTP '+res.status);
+      const data=await res.json();
+      const parsed=Array.isArray(data)?data.filter(item=>item&&item.character):[];
+      openEmojiCache=parsed.length?parsed:FALLBACK_EMOJIS;
+    }catch(e){
+      console.warn('loadOpenEmojis fallback:',e);
+      openEmojiCache=FALLBACK_EMOJIS;
+    }
+  }
+  renderEmojiListIntoGrid(grid,openEmojiCache,query);
 }
 
 function insertEmojiIntoMessage(emojiChar){
