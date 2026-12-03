@@ -214,7 +214,7 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 #momentosIframeModal .modal-card{width:100%;max-width:100%;height:100%;max-height:100dvh;border-radius:0;padding:0;background:#000;overflow:hidden}
 #momentosIframe{width:100%;height:100%;border:none;display:block;background:#000}
 
-/* ===== Modal GIFs/Stickers ===== */
+/* ===== Modal GIFs/Stickers/Emojis ===== */
 #igMediaModal .ig-modal-card{background:#1f1f1f;color:#e9edef;height:min(78vh,78dvh);max-height:min(78vh,78dvh);border-radius:16px 16px 0 0;display:flex;flex-direction:column;overflow:hidden}
 #igMediaModal .ig-modal-header{background:#1f1f1f;border-bottom:1px solid #2a2a2a;color:#e9edef;padding:14px 18px}
 #igMediaModal .ig-modal-header i{color:#8696a0}
@@ -261,6 +261,14 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
   transition:transform .12s ease;
   min-width:0;
   min-height:0;
+}
+#igMediaModal .ig-media-item.ig-emoji-item{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:32px;
+  line-height:1;
+  user-select:none;
 }
 #igMediaModal .ig-media-item:active{transform:scale(.96)}
 #igMediaModal .ig-media-item img,
@@ -482,6 +490,7 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
     <div class="ig-tabs">
       <button class="ig-tab-btn active" id="tabGifBtn" type="button" onclick="switchIgTab('gif')">GIFs</button>
       <button class="ig-tab-btn" id="tabStickerBtn" type="button" onclick="switchIgTab('sticker')">Stickers</button>
+      <button class="ig-tab-btn" id="tabEmojiBtn" type="button" onclick="switchIgTab('emoji')">Emojis</button>
     </div>
     <div class="ig-search-bar">
       <i class="fa-solid fa-magnifying-glass"></i>
@@ -512,8 +521,8 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 <script>
 (function(){const L='./Social.html';if(localStorage.getItem('isLoggedIn')!=='true'||!localStorage.getItem('nostr_session')){window.location.replace(L);return}try{const p=JSON.parse(localStorage.getItem('nostr_session'));if(!p.privateKeyHex||!p.pubkey)throw 0}catch{localStorage.removeItem('isLoggedIn');localStorage.removeItem('nostr_session');window.location.replace(L)}})();
 function goBackToNetwork(){window.location.href='../Social.html'}
-const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'],PRESENCE_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.snort.social'],PRESENCE_KIND=29333,PRESENCE_INTERVAL_MS=45000,PRESENCE_TTL_MS=90000,GIPHY_API_KEY='SUA_CHAVE_GIPHY_AQUI',STORY_CREATE_PAGE='./StoryCreate.html',GIF_STICKER_CREATE_PAGE='./GifStickerCreate.html',CUSTOM_MEDIA_KIND=30078,STORY_IMAGE_DURATION_MS=5000,STORY_MAX_TTL_MS=24*60*60*1000,CONTACT_QR_PREFIX='loresocial-contact:',CHATS_STORAGE_PREFIX='loresocial_chats_',STORY_KIND=30078,NOTE_KIND=30078,NOTE_MAX_TTL_MS=24*60*60*1000,NOTE_MAX_LEN=60,MOMENT_KIND=30078,MOMENT_MAX_TTL_MS=24*60*60*1000,MOMENT_VIDEO_MAX_SEC=30,QR_BG_D_TAG='loresocial-qr-bg';
-let chatsData=[],currentTab='contatos',currentChatId=null,searchQuery='',activeAttachmentType=null,musicSearchTimeout=null,activePreviewAudio=null,activeChatAudio=null,igCurrentType='gif',igSearchTimeout=null,nostrPool=null,currentUserPubkey=null,currentUserNpub=null,dmSubscription=null,presenceSub=null,presenceTimer=null,presenceListRefreshTimer=null,notesMomentsSub=null;
+const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'],PRESENCE_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.snort.social'],PRESENCE_KIND=29333,PRESENCE_INTERVAL_MS=45000,PRESENCE_TTL_MS=90000,GIPHY_API_KEY='SUA_CHAVE_GIPHY_AQUI',STORY_CREATE_PAGE='./StoryCreate.html',GIF_STICKER_CREATE_PAGE='./GifStickerCreate.html',CUSTOM_MEDIA_KIND=30078,STORY_IMAGE_DURATION_MS=5000,STORY_MAX_TTL_MS=24*60*60*1000,CONTACT_QR_PREFIX='loresocial-contact:',CHATS_STORAGE_PREFIX='loresocial_chats_',STORY_KIND=30078,NOTE_KIND=30078,NOTE_MAX_TTL_MS=24*60*60*1000,NOTE_MAX_LEN=60,MOMENT_KIND=30078,MOMENT_MAX_TTL_MS=24*60*60*1000,MOMENT_VIDEO_MAX_SEC=30,QR_BG_D_TAG='loresocial-qr-bg',OPEN_EMOJI_API_URL='https://emoji-api.com/emojis';
+let chatsData=[],currentTab='contatos',currentChatId=null,searchQuery='',activeAttachmentType=null,musicSearchTimeout=null,activePreviewAudio=null,activeChatAudio=null,igCurrentType='gif',igSearchTimeout=null,openEmojiCache=null,nostrPool=null,currentUserPubkey=null,currentUserNpub=null,dmSubscription=null,presenceSub=null,presenceTimer=null,presenceListRefreshTimer=null,notesMomentsSub=null;
 const presenceMap=new Map(),seenMessageIds=new Set();
 let storyQueue=[],storyUserIndex=0,storySlideIndex=0,storyProgressTimer=null,storyProgressStart=0,storyPaused=false,storyActiveVideo=null,contactQrScanStream=null,contactQrScanRaf=null,notesMap=new Map(),viewingNotePubkey=null,listMode='story',pendingNoteMusic=null,noteMusicSearchTimeout=null,activeNotePreviewAudio=null,activeNoteViewerAudio=null,noteMusicCurrentPlaylist='pop hits',momentsMap=new Map();
 const NOTE_PLAYLISTS={'pop hits':'Pop','top hits brasil':'Brasil','rock classics':'Rock','hip hop hits':'Hip-Hop','sertanejo universitario':'Sertanejo','lofi chill':'Lo-fi','electronic dance':'EDM','mpb brazilian':'MPB'};
@@ -825,13 +834,100 @@ function toggleBlockChat(){const chat=chatsData.find(c=>c.id===currentChatId);if
 function deleteChat(){if(currentChatId==null)return;muteAllMessageGifs();if(activeChatAudio){activeChatAudio.pause();activeChatAudio=null}chatsData=chatsData.filter(c=>c.id!==currentChatId);saveChatsLocal();currentChatId=null;appContainer.classList.remove('mobile-show-chat','desktop-has-chat');setInputLocked(false);activeName.textContent='Bem-vindo';activeAvatar.innerHTML='<i class="fa-solid fa-user"></i>';messagesContainer.style.justifyContent='center';messagesContainer.style.alignItems='center';messagesContainer.innerHTML='<div style="text-align:center;color:var(--text-muted);font-size:15px">Selecione um contato para conversar</div>';renderChatList()}
 function handleAttachmentSelection(type){attachmentMenu.classList.remove('show');const chat=chatsData.find(c=>c.id===currentChatId);if(!canMessageChat(chat))return;if(type==='GIF')openIgMediaModal('gif');else if(type==='Sticky')openIgMediaModal('sticker');else if(type==='Imagem'||type==='Vídeo do YouTube'){activeAttachmentType=type;document.getElementById('urlModalTitle').textContent=type==='Imagem'?'URL da Imagem':'URL do YouTube';document.getElementById('urlInput').value='';document.getElementById('urlModal').classList.add('show')}else if(type==='Música')openMusicModal()}
 function goToCreateGifSticker(){closeIgMediaModal();const q=igCurrentType==='sticker'?'?type=sticker':'?type=gif';window.location.href=GIF_STICKER_CREATE_PAGE+q}
-function openIgMediaModal(type){igCurrentType=type==='sticker'?'sticker':'gif';document.getElementById('igMediaModal').classList.add('show');document.getElementById('igSearchInput').value='';document.getElementById('igModalTitle').textContent=igCurrentType==='gif'?'Selecionar GIF':'Selecionar Sticker';document.getElementById('tabGifBtn').classList.toggle('active',igCurrentType==='gif');document.getElementById('tabStickerBtn').classList.toggle('active',igCurrentType==='sticker');loadNetworkMedia(igCurrentType,'')}
+function syncIgMediaModalUi(){
+  const isEmoji=igCurrentType==='emoji';
+  const isSticker=igCurrentType==='sticker';
+  document.getElementById('igModalTitle').textContent=isEmoji?'Selecionar Emoji':(isSticker?'Selecionar Sticker':'Selecionar GIF');
+  document.getElementById('tabGifBtn').classList.toggle('active',igCurrentType==='gif');
+  document.getElementById('tabStickerBtn').classList.toggle('active',isSticker);
+  document.getElementById('tabEmojiBtn').classList.toggle('active',isEmoji);
+  const searchInputEl=document.getElementById('igSearchInput');
+  const createBtnEl=document.getElementById('igCreateBtn');
+  const hintEl=document.getElementById('igNetworkHint');
+  if(searchInputEl)searchInputEl.placeholder=isEmoji?'Pesquisar emojis...':'Pesquisar na rede...';
+  if(createBtnEl)createBtnEl.style.display=isEmoji?'none':'flex';
+  if(hintEl)hintEl.textContent=isEmoji?'Emojis via Open Emoji API (toque para inserir na mensagem)':'Conteúdo publicado pelos usuários na rede';
+}
+function openIgMediaModal(type){
+  igCurrentType=type==='emoji'?'emoji':(type==='sticker'?'sticker':'gif');
+  document.getElementById('igMediaModal').classList.add('show');
+  document.getElementById('igSearchInput').value='';
+  syncIgMediaModalUi();
+  if(igCurrentType==='emoji')loadOpenEmojis('');
+  else loadNetworkMedia(igCurrentType,'');
+}
 function closeIgMediaModal(){
   muteAllMessageGifs();
   document.getElementById('igMediaModal').classList.remove('show');
 }
-function switchIgTab(type){igCurrentType=type==='sticker'?'sticker':'gif';document.getElementById('igModalTitle').textContent=igCurrentType==='gif'?'Selecionar GIF':'Selecionar Sticker';document.getElementById('tabGifBtn').classList.toggle('active',igCurrentType==='gif');document.getElementById('tabStickerBtn').classList.toggle('active',igCurrentType==='sticker');loadNetworkMedia(igCurrentType,document.getElementById('igSearchInput').value.trim())}
-document.getElementById('igSearchInput')?.addEventListener('input',e=>{clearTimeout(igSearchTimeout);igSearchTimeout=setTimeout(()=>loadNetworkMedia(igCurrentType,e.target.value.trim()),400)});
+function switchIgTab(type){
+  igCurrentType=type==='emoji'?'emoji':(type==='sticker'?'sticker':'gif');
+  syncIgMediaModalUi();
+  const q=document.getElementById('igSearchInput').value.trim();
+  if(igCurrentType==='emoji')loadOpenEmojis(q);
+  else loadNetworkMedia(igCurrentType,q);
+}
+document.getElementById('igSearchInput')?.addEventListener('input',e=>{
+  clearTimeout(igSearchTimeout);
+  const q=e.target.value.trim();
+  igSearchTimeout=setTimeout(()=>{
+    if(igCurrentType==='emoji')loadOpenEmojis(q);
+    else loadNetworkMedia(igCurrentType,q);
+  },300);
+});
+
+async function loadOpenEmojis(query){
+  const grid=document.getElementById('igGridContainer');
+  if(!grid)return;
+  if(!openEmojiCache){
+    grid.innerHTML=`<div style="grid-column:1 / -1;text-align:center;padding:24px;color:#8696a0">Carregando emojis…</div>`;
+    try{
+      const res=await fetch(OPEN_EMOJI_API_URL);
+      if(!res.ok)throw new Error('HTTP '+res.status);
+      const data=await res.json();
+      openEmojiCache=Array.isArray(data)?data.filter(item=>item&&item.character):[];
+    }catch(e){
+      console.warn('loadOpenEmojis',e);
+      grid.innerHTML=`<div style="grid-column:1 / -1;text-align:center;padding:28px 16px;color:#8696a0;font-size:13px">Não foi possível carregar os emojis da Open Emoji API.</div>`;
+      return;
+    }
+  }
+  const q=(query||'').trim().toLowerCase();
+  const filtered=q?openEmojiCache.filter(item=>{
+    const name=String(item.unicodeName||item.slug||'').toLowerCase();
+    const group=String(item.group||item.subGroup||'').toLowerCase();
+    const kw=Array.isArray(item.keywords)?item.keywords.join(' ').toLowerCase():'';
+    return item.character.includes(q)||name.includes(q)||group.includes(q)||kw.includes(q);
+  }):openEmojiCache;
+
+  grid.innerHTML='';
+  if(!filtered.length){
+    grid.innerHTML=`<div style="grid-column:1 / -1;text-align:center;padding:28px 16px;color:#8696a0;font-size:13px">Nenhum emoji encontrado.</div>`;
+    return;
+  }
+
+  filtered.slice(0,120).forEach(item=>{
+    const el=document.createElement('div');
+    el.className='ig-media-item ig-emoji-item';
+    el.textContent=item.character;
+    el.title=item.unicodeName||item.slug||item.character;
+    el.onclick=()=>insertEmojiIntoMessage(item.character);
+    grid.appendChild(el);
+  });
+}
+
+function insertEmojiIntoMessage(emojiChar){
+  const chat=chatsData.find(c=>c.id===currentChatId);
+  if(!canMessageChat(chat))return;
+  const start=messageInput.selectionStart??messageInput.value.length;
+  const end=messageInput.selectionEnd??messageInput.value.length;
+  const currentVal=messageInput.value||'';
+  messageInput.value=currentVal.slice(0,start)+emojiChar+currentVal.slice(end);
+  const nextPos=start+emojiChar.length;
+  closeIgMediaModal();
+  messageInput.focus();
+  try{messageInput.setSelectionRange(nextPos,nextPos)}catch{}
+}
 
 async function loadNetworkMedia(type, query) {
   const grid = document.getElementById('igGridContainer');
