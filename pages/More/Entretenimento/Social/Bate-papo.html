@@ -521,7 +521,7 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 <script>
 (function(){const L='./Social.html';if(localStorage.getItem('isLoggedIn')!=='true'||!localStorage.getItem('nostr_session')){window.location.replace(L);return}try{const p=JSON.parse(localStorage.getItem('nostr_session'));if(!p.privateKeyHex||!p.pubkey)throw 0}catch{localStorage.removeItem('isLoggedIn');localStorage.removeItem('nostr_session');window.location.replace(L)}})();
 function goBackToNetwork(){window.location.href='../Social.html'}
-const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'],PRESENCE_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.snort.social'],PRESENCE_KIND=29333,PRESENCE_INTERVAL_MS=45000,PRESENCE_TTL_MS=90000,GIPHY_API_KEY='SUA_CHAVE_GIPHY_AQUI',STORY_CREATE_PAGE='./StoryCreate.html',GIF_STICKER_CREATE_PAGE='./GifStickerCreate.html',CUSTOM_MEDIA_KIND=30078,STORY_IMAGE_DURATION_MS=5000,STORY_MAX_TTL_MS=24*60*60*1000,CONTACT_QR_PREFIX='loresocial-contact:',CHATS_STORAGE_PREFIX='loresocial_chats_',STORY_KIND=30078,NOTE_KIND=30078,NOTE_MAX_TTL_MS=24*60*60*1000,NOTE_MAX_LEN=60,MOMENT_KIND=30078,MOMENT_MAX_TTL_MS=24*60*60*1000,MOMENT_VIDEO_MAX_SEC=30,QR_BG_D_TAG='loresocial-qr-bg',OPEN_EMOJI_API_URL='https://cdn.jsdelivr.net/npm/emojibase-data/pt/data.json',OPEN_EMOJI_FALLBACK_URL='https://cdn.jsdelivr.net/npm/emojibase-data/en/data.json';
+const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'],PRESENCE_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.snort.social'],PRESENCE_KIND=29333,PRESENCE_INTERVAL_MS=45000,PRESENCE_TTL_MS=90000,GIPHY_API_KEY='SUA_CHAVE_GIPHY_AQUI',STORY_CREATE_PAGE='./StoryCreate.html',GIF_STICKER_CREATE_PAGE='./GifStickerCreate.html',CUSTOM_MEDIA_KIND=30078,STORY_IMAGE_DURATION_MS=5000,STORY_MAX_TTL_MS=24*60*60*1000,CONTACT_QR_PREFIX='loresocial-contact:',CHATS_STORAGE_PREFIX='loresocial_chats_',STORY_KIND=30078,NOTE_KIND=30078,NOTE_MAX_TTL_MS=24*60*60*1000,NOTE_MAX_LEN=60,MOMENT_KIND=30078,MOMENT_MAX_TTL_MS=24*60*60*1000,MOMENT_VIDEO_MAX_SEC=30,QR_BG_D_TAG='loresocial-qr-bg',OPEN_EMOJI_API_URL='https://api.github.com/emojis';
 const FALLBACK_EMOJIS=[
   {character:'😀',unicodeName:'grinning face',keywords:['smile','happy','alegre','sorriso']},
   {character:'😂',unicodeName:'face with tears of joy',keywords:['laugh','lol','risada','chorar']},
@@ -866,7 +866,7 @@ function syncIgMediaModalUi(){
   const hintEl=document.getElementById('igNetworkHint');
   if(searchInputEl)searchInputEl.placeholder=isEmoji?'Pesquisar emojis...':'Pesquisar na rede...';
   if(createBtnEl)createBtnEl.style.display=isEmoji?'none':'flex';
-  if(hintEl)hintEl.textContent=isEmoji?'Emojis via Emojibase (toque para inserir na mensagem)':'Conteúdo publicado pelos usuários na rede';
+  if(hintEl)hintEl.textContent=isEmoji?'Emojis via GitHub API (toque para inserir na mensagem)':'Conteúdo publicado pelos usuários na rede';
 }
 function openIgMediaModal(type){
   igCurrentType=type==='emoji'?'emoji':(type==='sticker'?'sticker':'gif');
@@ -921,26 +921,38 @@ function renderEmojiListIntoGrid(grid, list, query){
   });
 }
 
-function normalizeEmojiDataset(data){
-  if(!Array.isArray(data))return[];
-  return data
-    .map(item=>{
-      const character=item?.emoji||item?.character||'';
-      if(!character)return null;
-      return{
-        character,
-        unicodeName:item.label||item.name||item.slug||'',
-        keywords:Array.isArray(item.tags)?item.tags:(Array.isArray(item.keywords)?item.keywords:[])
-      };
-    })
-    .filter(Boolean);
+function githubEmojiUrlToCharacter(url){
+  if(!url||typeof url!=='string')return '';
+  const match=url.match(/\/unicode\/([0-9a-f-]+)(?:\?|$)/i);
+  if(!match||!match[1])return '';
+  try{
+    const codePoints=match[1]
+      .split('-')
+      .map(part=>parseInt(part,16))
+      .filter(n=>Number.isFinite(n)&&n>0);
+    if(!codePoints.length)return '';
+    return String.fromCodePoint(...codePoints);
+  }catch{
+    return '';
+  }
 }
 
-async function fetchEmojiJsonList(url){
-  const res=await fetch(url);
-  if(!res.ok)throw new Error('HTTP '+res.status);
-  const data=await res.json();
-  return normalizeEmojiDataset(data);
+function normalizeGitHubEmojis(data){
+  if(!data||typeof data!=='object')return[];
+  const list=[];
+  for(const[shortcode,url]of Object.entries(data)){
+    const character=githubEmojiUrlToCharacter(url);
+    if(!character)continue;
+    const cleanName=shortcode.replace(/_/g,' ');
+    list.push({
+      character,
+      unicodeName:cleanName,
+      slug:shortcode,
+      url,
+      keywords:[shortcode,cleanName]
+    });
+  }
+  return list;
 }
 
 async function loadOpenEmojis(query){
@@ -949,20 +961,16 @@ async function loadOpenEmojis(query){
   if(!openEmojiCache){
     grid.innerHTML=`<div style="grid-column:1 / -1;text-align:center;padding:24px;color:#8696a0">Carregando emojis…</div>`;
     try{
-      let parsed=await fetchEmojiJsonList(OPEN_EMOJI_API_URL);
-      if(!parsed.length){
-        parsed=await fetchEmojiJsonList(OPEN_EMOJI_FALLBACK_URL);
-      }
+      const res=await fetch(OPEN_EMOJI_API_URL,{
+        headers:{'Accept':'application/vnd.github+json'}
+      });
+      if(!res.ok)throw new Error('HTTP '+res.status);
+      const data=await res.json();
+      const parsed=normalizeGitHubEmojis(data);
       openEmojiCache=parsed.length?parsed:FALLBACK_EMOJIS;
     }catch(e){
-      console.warn('loadOpenEmojis pt falhou, tentando en:',e);
-      try{
-        const parsedEn=await fetchEmojiJsonList(OPEN_EMOJI_FALLBACK_URL);
-        openEmojiCache=parsedEn.length?parsedEn:FALLBACK_EMOJIS;
-      }catch(e2){
-        console.warn('loadOpenEmojis fallback:',e2);
-        openEmojiCache=FALLBACK_EMOJIS;
-      }
+      console.warn('loadOpenEmojis fallback:',e);
+      openEmojiCache=FALLBACK_EMOJIS;
     }
   }
   renderEmojiListIntoGrid(grid,openEmojiCache,query);
