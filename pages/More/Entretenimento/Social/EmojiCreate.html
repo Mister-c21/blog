@@ -122,13 +122,13 @@ body{display:flex;justify-content:center;align-items:stretch}
 <button type="button" class="mini-btn" id="resetMakerBtn" title="Resetar tudo"><i class="fa-solid fa-rotate-left"></i> Reset</button>
 </div>
 </div>
-<span class="field-hint">Arraste o emoji no palco para posicionar a camada ativa. Ao publicar, o desenho vira PNG automaticamente.</span>
+<span class="field-hint">Arraste o emoji no palco para posicionar a camada ativa. Salvo como texto (:codigo:).</span>
 </div>
 
 <div class="field-group">
 <label class="field-label" for="shortcodeInput">Atalho / Código do emoji</label>
 <input type="text" class="input-control" id="shortcodeInput" placeholder="ex: cafe_quente" maxlength="32" autocomplete="off">
-<span class="field-hint">Use letras, números, sublinhado (_) ou hífen (-). Será inserido como :codigo:.</span>
+<span class="field-hint">Use letras, números, sublinhado (_) ou hífen (-). Será salvo como texto :codigo:.</span>
 </div>
 
 <div class="field-group" id="urlFieldGroup">
@@ -634,6 +634,7 @@ resetMakerBtn.addEventListener('click',()=>{
 overlayTextInput.addEventListener('input',()=>{
   state.text.value=overlayTextInput.value;
   renderMakerCanvas();
+  updatePreview();
 });
 
 toggleBubbleBtn.addEventListener('click',()=>{
@@ -667,21 +668,18 @@ emojiCanvas.addEventListener('pointerup',e=>{
   try{emojiCanvas.releasePointerCapture(e.pointerId)}catch{}
 });
 
-function canvasToPngFile(code){
-  return new Promise((resolve,reject)=>{
-    emojiCanvas.toBlob(blob=>{
-      if(!blob)return reject(new Error('Falha ao gerar imagem do emoji.'));
-      resolve(new File([blob],`${code||'emoji'}.png`,{type:'image/png'}));
-    },'image/png');
-  });
-}
-
 function getNostrSession(){try{return JSON.parse(localStorage.getItem('nostr_session')||'null')}catch{return null}}
 function getPrivateKeyBytes(){const s=getNostrSession();if(!s?.privateKeyHex)return null;try{if(window.nostrHexToBytes)return window.nostrHexToBytes(s.privateKeyHex);const hex=s.privateKeyHex,out=new Uint8Array(hex.length/2);for(let i=0;i<out.length;i++)out[i]=parseInt(hex.substr(i*2,2),16);return out}catch{return null}}
 function waitForNostrTools(maxMs=6000){return new Promise(r=>{if(window.NostrTools)return r(true);const t0=Date.now(),id=setInterval(()=>{if(window.NostrTools||Date.now()-t0>maxMs){clearInterval(id);r(!!window.NostrTools)}},100)})}
 
 function sanitizeCode(raw){
   return String(raw||'').trim().replace(/^:+|:+$/g,'').replace(/[^a-zA-Z0-9_-]/g,'').toLowerCase().slice(0,32);
+}
+
+function getEmojiTextValue(code){
+  const customTxt=(overlayTextInput.value||'').trim();
+  if(editorMode==='maker'&&customTxt)return customTxt;
+  return `:${code}:`;
 }
 
 function setStatus(msg,type=''){
@@ -691,7 +689,7 @@ function setStatus(msg,type=''){
 
 function updatePreview(){
   const code=sanitizeCode(shortcodeInput.value);
-  previewCode.textContent=code?`:${code}:`:':meu_emoji:';
+  previewCode.textContent=code?getEmojiTextValue(code):':meu_emoji:';
   if(editorMode==='maker'){
     emojiPreviewImg.classList.remove('show');
     emojiPlaceholder.style.display='none';
@@ -812,13 +810,9 @@ publishEmojiBtn.addEventListener('click',async()=>{
   }
   publishEmojiBtn.disabled=true;
   try{
-    let url=(emojiUrlInput.value||'').trim();
-    if(editorMode==='maker'){
-      setStatus('Exportando e enviando seu emoji...');
-      const pngFile=await canvasToPngFile(code);
-      url=await uploadToNostrMedia(pngFile);
-      emojiUrlInput.value=url;
-    }else if(!url||(!url.startsWith('https://')&&!url.startsWith('http://'))){
+    const emojiText=getEmojiTextValue(code);
+    const url=editorMode==='upload'?(emojiUrlInput.value||'').trim():'';
+    if(editorMode==='upload'&&url&&!url.startsWith('https://')&&!url.startsWith('http://')){
       setStatus('Informe uma URL válida (https://) ou envie uma imagem.','error');
       emojiUrlInput.focus();
       publishEmojiBtn.disabled=false;
@@ -833,22 +827,25 @@ publishEmojiBtn.addEventListener('click',async()=>{
       type:'custom_emoji',
       shortcode:code,
       name:code,
+      text:emojiText,
       url,
       createdAt:now
     };
+    const tags=[
+      ['d',dTag],
+      ['t','loresocial-emoji'],
+      ['t','loresocial-media'],
+      ['emoji',code,emojiText]
+    ];
+    if(url)tags.push(['url',url]);
     const signed=NostrTools.finalizeEvent({
       kind:CUSTOM_MEDIA_KIND,
       created_at:Math.floor(now/1000),
-      tags:[
-        ['d',dTag],
-        ['t','loresocial-emoji'],
-        ['t','loresocial-media'],
-        ['emoji',code,url]
-      ],
+      tags,
       content:JSON.stringify(payload)
     },sk);
     await Promise.any(nostrPool.publish(NORST_RELAYS,signed));
-    setStatus(`Emoji :${code}: publicado na rede!`,'ok');
+    setStatus(`Emoji ${emojiText} publicado na rede!`,'ok');
     setTimeout(()=>{
       window.location.href='./Chat.html';
     },700);
