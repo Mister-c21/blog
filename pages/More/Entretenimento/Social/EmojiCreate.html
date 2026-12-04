@@ -89,7 +89,7 @@ body{display:flex;justify-content:center;align-items:stretch}
 <i class="fa-regular fa-face-smile emoji-placeholder" id="emojiPlaceholder" style="display:none"></i>
 <img id="emojiPreviewImg" alt="Prévia do emoji">
 </div>
-<div class="preview-code" id="previewCode">:meu_emoji:</div>
+<div class="preview-code" id="previewCode">🙂</div>
 </div>
 
 <div class="maker-panel" id="makerPanel">
@@ -108,7 +108,7 @@ body{display:flex;justify-content:center;align-items:stretch}
 
 <div id="textControls" style="display:none;flex-direction:column;gap:8px">
 <div class="text-layer-row">
-<input type="text" class="input-control" id="overlayTextInput" placeholder="Texto ou balão (ex: TOP, LOL)" maxlength="14">
+<input type="text" class="input-control" id="overlayTextInput" placeholder="Emoji ou texto (ex: 😎, TOP)" maxlength="14">
 <button type="button" class="secondary-btn" id="toggleBubbleBtn"><i class="fa-regular fa-comment"></i> Balão</button>
 </div>
 </div>
@@ -122,13 +122,13 @@ body{display:flex;justify-content:center;align-items:stretch}
 <button type="button" class="mini-btn" id="resetMakerBtn" title="Resetar tudo"><i class="fa-solid fa-rotate-left"></i> Reset</button>
 </div>
 </div>
-<span class="field-hint">Arraste o emoji no palco para posicionar a camada ativa. Salvo como texto (:codigo:).</span>
+<span class="field-hint">Arraste o emoji no palco para posicionar a camada ativa. O emoji vai direto para a barra de escrita.</span>
 </div>
 
 <div class="field-group">
 <label class="field-label" for="shortcodeInput">Atalho / Código do emoji</label>
 <input type="text" class="input-control" id="shortcodeInput" placeholder="ex: cafe_quente" maxlength="32" autocomplete="off">
-<span class="field-hint">Use letras, números, sublinhado (_) ou hífen (-). Será salvo como texto :codigo:.</span>
+<span class="field-hint">Use letras, números, sublinhado (_) ou hífen (-). Na barra de escrita aparece o emoji criado.</span>
 </div>
 
 <div class="field-group" id="urlFieldGroup">
@@ -151,6 +151,7 @@ body{display:flex;justify-content:center;align-items:stretch}
 
 const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'];
 const CUSTOM_MEDIA_KIND=30078;
+const PENDING_EMOJI_STORAGE_KEY='loresocial_pending_emoji_insert';
 
 const shortcodeInput=document.getElementById('shortcodeInput');
 const emojiUrlInput=document.getElementById('emojiUrlInput');
@@ -544,6 +545,7 @@ function renderPartThumbnails(){
       state[activeCategory].id=part.id;
       renderPartThumbnails();
       renderMakerCanvas();
+      updatePreview();
     });
     partsContainer.appendChild(btn);
   });
@@ -612,6 +614,7 @@ clearPartBtn.addEventListener('click',()=>{
   }
   renderPartThumbnails();
   renderMakerCanvas();
+  updatePreview();
 });
 
 resetMakerBtn.addEventListener('click',()=>{
@@ -629,6 +632,7 @@ resetMakerBtn.addEventListener('click',()=>{
   renderPartThumbnails();
   renderSwatches();
   renderMakerCanvas();
+  updatePreview();
 });
 
 overlayTextInput.addEventListener('input',()=>{
@@ -676,10 +680,26 @@ function sanitizeCode(raw){
   return String(raw||'').trim().replace(/^:+|:+$/g,'').replace(/[^a-zA-Z0-9_-]/g,'').toLowerCase().slice(0,32);
 }
 
-function getEmojiTextValue(code){
+function resolveEmojiGlyph(){
   const customTxt=(overlayTextInput.value||'').trim();
   if(editorMode==='maker'&&customTxt)return customTxt;
-  return `:${code}:`;
+  if(state.eyes.id==='cool')return '😎';
+  if(state.eyes.id==='heart')return '😍';
+  if(state.eyes.id==='star')return '🤩';
+  if(state.eyes.id==='wink')return '😉';
+  if(state.eyes.id==='dizzy')return '😵';
+  if(state.eyes.id==='sleep')return '😴';
+  if(state.eyes.id==='angry')return '😠';
+  if(state.mouth.id==='grin')return '😄';
+  if(state.mouth.id==='open')return '😮';
+  if(state.mouth.id==='frown')return '🙁';
+  if(state.mouth.id==='tongue')return '😜';
+  if(state.mouth.id==='kiss')return '😘';
+  if(state.props.id==='crown')return '👑';
+  if(state.props.id==='fire')return '🔥';
+  if(state.props.id==='halo')return '😇';
+  if(state.props.id==='horns')return '😈';
+  return '🙂';
 }
 
 function setStatus(msg,type=''){
@@ -688,8 +708,7 @@ function setStatus(msg,type=''){
 }
 
 function updatePreview(){
-  const code=sanitizeCode(shortcodeInput.value);
-  previewCode.textContent=code?getEmojiTextValue(code):':meu_emoji:';
+  previewCode.textContent=resolveEmojiGlyph();
   if(editorMode==='maker'){
     emojiPreviewImg.classList.remove('show');
     emojiPlaceholder.style.display='none';
@@ -810,7 +829,7 @@ publishEmojiBtn.addEventListener('click',async()=>{
   }
   publishEmojiBtn.disabled=true;
   try{
-    const emojiText=getEmojiTextValue(code);
+    const emojiGlyph=resolveEmojiGlyph();
     const url=editorMode==='upload'?(emojiUrlInput.value||'').trim():'';
     if(editorMode==='upload'&&url&&!url.startsWith('https://')&&!url.startsWith('http://')){
       setStatus('Informe uma URL válida (https://) ou envie uma imagem.','error');
@@ -827,7 +846,8 @@ publishEmojiBtn.addEventListener('click',async()=>{
       type:'custom_emoji',
       shortcode:code,
       name:code,
-      text:emojiText,
+      emoji:emojiGlyph,
+      text:emojiGlyph,
       url,
       createdAt:now
     };
@@ -835,7 +855,7 @@ publishEmojiBtn.addEventListener('click',async()=>{
       ['d',dTag],
       ['t','loresocial-emoji'],
       ['t','loresocial-media'],
-      ['emoji',code,emojiText]
+      ['emoji',code,emojiGlyph]
     ];
     if(url)tags.push(['url',url]);
     const signed=NostrTools.finalizeEvent({
@@ -845,7 +865,15 @@ publishEmojiBtn.addEventListener('click',async()=>{
       content:JSON.stringify(payload)
     },sk);
     await Promise.any(nostrPool.publish(NORST_RELAYS,signed));
-    setStatus(`Emoji ${emojiText} publicado na rede!`,'ok');
+    try{
+      localStorage.setItem(PENDING_EMOJI_STORAGE_KEY,JSON.stringify({
+        emoji:emojiGlyph,
+        shortcode:code,
+        url,
+        createdAt:now
+      }));
+    }catch{}
+    setStatus(`Emoji ${emojiGlyph} publicado na rede!`,'ok');
     setTimeout(()=>{
       window.location.href='./Chat.html';
     },700);
