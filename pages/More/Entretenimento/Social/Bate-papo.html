@@ -437,7 +437,7 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 <div class="story-progress-bar" id="storyProgressBar"></div>
 <div class="story-viewer-header">
 <div class="story-viewer-avatar" id="storyViewerAvatar"></div>
-<div class="story-viewer-meta"><div class="story-viewer-name" id="storyViewerName"></div><div class="story-viewer-time" id="storyViewerTime"></div>
+<div class="story-viewer-meta"><div class="story-viewer-name" id="storyViewerName"></div><div class="story-viewer-time" id="storyViewerTime"></div></div>
 <button type="button" class="story-viewer-delete" id="storyViewerDelete" title="Apagar"><i class="fa-solid fa-trash"></i></button>
 <button type="button" class="story-viewer-close" id="storyViewerClose"><i class="fa-solid fa-xmark"></i></button>
 </div>
@@ -531,249 +531,27 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 <script>
 (function(){const L='./Social.html';if(localStorage.getItem('isLoggedIn')!=='true'||!localStorage.getItem('nostr_session')){window.location.replace(L);return}try{const p=JSON.parse(localStorage.getItem('nostr_session'));if(!p.privateKeyHex||!p.pubkey)throw 0}catch{localStorage.removeItem('isLoggedIn');localStorage.removeItem('nostr_session');window.location.replace(L)}})();
 function goBackToNetwork(){window.location.href='../Social.html'}
-const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'],PRESENCE_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.snort.social'],PRESENCE_KIND=29333,PRESENCE_INTERVAL_MS=45000,PRESENCE_TTL_MS=90000,GIPHY_API_KEY='SUA_CHAVE_GIPHY_AQUI',STORY_CREATE_PAGE='./StoryCreate.html',GIF_STICKER_CREATE_PAGE='./GifStickerCreate.html',CUSTOM_MEDIA_KIND=30078,STORY_IMAGE_DURATION_MS=5000,STORY_MAX_TTL_MS=24*60*60*1000,CONTACT_QR_PREFIX='loresocial-contact:',CHATS_STORAGE_PREFIX='loresocial_chats_',STORY_KIND=30078,NOTE_KIND=30078,NOTE_MAX_TTL_MS=24*60*60*1000,NOTE_MAX_LEN=60,MOMENT_KIND=30078,MOMENT_MAX_TTL_MS=24*60*60*1000,MOMENT_VIDEO_MAX_SEC=30,QR_BG_D_TAG='loresocial-qr-bg';
-
-/* Emojis nativos do dispositivo (Unicode + fonte do SO). Sem API externa. */
-const DEVICE_EMOJIS=[
-  {character:'😀',unicodeName:'grinning face',keywords:['smile','happy','sorriso','alegre']},
-  {character:'😃',unicodeName:'grinning face with big eyes',keywords:['smile','happy']},
-  {character:'😄',unicodeName:'grinning face with smiling eyes',keywords:['smile','happy']},
-  {character:'😁',unicodeName:'beaming face with smiling eyes',keywords:['smile']},
-  {character:'😆',unicodeName:'grinning squinting face',keywords:['laugh','hahaha']},
-  {character:'😅',unicodeName:'grinning face with sweat',keywords:['sweat','nervous']},
-  {character:'🤣',unicodeName:'rolling on the floor laughing',keywords:['laugh','lol','rofl']},
+const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'],PRESENCE_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.snort.social'],PRESENCE_KIND=29333,PRESENCE_INTERVAL_MS=45000,PRESENCE_TTL_MS=90000,GIPHY_API_KEY='SUA_CHAVE_GIPHY_AQUI',STORY_CREATE_PAGE='./StoryCreate.html',GIF_STICKER_CREATE_PAGE='./GifStickerCreate.html',CUSTOM_MEDIA_KIND=30078,STORY_IMAGE_DURATION_MS=5000,STORY_MAX_TTL_MS=24*60*60*1000,CONTACT_QR_PREFIX='loresocial-contact:',CHATS_STORAGE_PREFIX='loresocial_chats_',STORY_KIND=30078,NOTE_KIND=30078,NOTE_MAX_TTL_MS=24*60*60*1000,NOTE_MAX_LEN=60,MOMENT_KIND=30078,MOMENT_MAX_TTL_MS=24*60*60*1000,MOMENT_VIDEO_MAX_SEC=30,QR_BG_D_TAG='loresocial-qr-bg',OPEN_EMOJI_API_URL='https://api.github.com/emojis';
+const FALLBACK_EMOJIS=[
+  {character:'😀',unicodeName:'grinning face',keywords:['smile','happy','alegre','sorriso']},
   {character:'😂',unicodeName:'face with tears of joy',keywords:['laugh','lol','risada','chorar']},
-  {character:'🙂',unicodeName:'slightly smiling face',keywords:['smile']},
-  {character:'🙃',unicodeName:'upside-down face',keywords:['silly']},
-  {character:'😉',unicodeName:'winking face',keywords:['wink','piscadinha']},
-  {character:'😊',unicodeName:'smiling face with smiling eyes',keywords:['blush','fofo']},
-  {character:'😇',unicodeName:'smiling face with halo',keywords:['angel','inocente']},
   {character:'🥰',unicodeName:'smiling face with hearts',keywords:['love','amor','coracao','fofo']},
-  {character:'😍',unicodeName:'smiling face with heart-eyes',keywords:['love','amor']},
-  {character:'🤩',unicodeName:'star-struck',keywords:['star','wow','incrivel']},
-  {character:'😘',unicodeName:'face blowing a kiss',keywords:['kiss','beijo']},
-  {character:'😗',unicodeName:'kissing face',keywords:['kiss']},
-  {character:'😚',unicodeName:'kissing face with closed eyes',keywords:['kiss']},
-  {character:'😙',unicodeName:'kissing face with smiling eyes',keywords:['kiss']},
-  {character:'🥲',unicodeName:'smiling face with tear',keywords:['touched','emocionado']},
-  {character:'😋',unicodeName:'face savoring food',keywords:['yum','delicia']},
-  {character:'😛',unicodeName:'face with tongue',keywords:['tongue','lingua']},
-  {character:'😜',unicodeName:'winking face with tongue',keywords:['wink','tongue']},
-  {character:'🤪',unicodeName:'zany face',keywords:['crazy','louco']},
-  {character:'😝',unicodeName:'squinting face with tongue',keywords:['tongue']},
-  {character:'🤑',unicodeName:'money-mouth face',keywords:['money','dinheiro']},
-  {character:'🤗',unicodeName:'smiling face with open hands',keywords:['hug','abraco']},
-  {character:'🤭',unicodeName:'face with hand over mouth',keywords:['oops','ops']},
-  {character:'🤫',unicodeName:'shushing face',keywords:['quiet','silencio']},
-  {character:'🤔',unicodeName:'thinking face',keywords:['think','pensando','duvida']},
-  {character:'🤐',unicodeName:'zipper-mouth face',keywords:['secret','segredo']},
-  {character:'🤨',unicodeName:'face with raised eyebrow',keywords:['suspicious']},
-  {character:'😐',unicodeName:'neutral face',keywords:['neutral','meh']},
-  {character:'😑',unicodeName:'expressionless face',keywords:['blank']},
-  {character:'😶',unicodeName:'face without mouth',keywords:['silent']},
-  {character:'😏',unicodeName:'smirking face',keywords:['smirk']},
-  {character:'😒',unicodeName:'unamused face',keywords:['unamused','chateado']},
-  {character:'🙄',unicodeName:'face with rolling eyes',keywords:['eyeroll']},
-  {character:'😬',unicodeName:'grimacing face',keywords:['awkward']},
-  {character:'😮‍💨',unicodeName:'face exhaling',keywords:['relief','alivio']},
-  {character:'🤥',unicodeName:'lying face',keywords:['lie','mentira']},
-  {character:'😌',unicodeName:'relieved face',keywords:['relieved']},
-  {character:'😔',unicodeName:'pensive face',keywords:['sad','pensativo']},
-  {character:'😪',unicodeName:'sleepy face',keywords:['sleepy']},
-  {character:'🤤',unicodeName:'drooling face',keywords:['drool']},
-  {character:'😴',unicodeName:'sleeping face',keywords:['sleep','sono','dormindo']},
-  {character:'😷',unicodeName:'face with medical mask',keywords:['sick','doente','mascara']},
-  {character:'🤒',unicodeName:'face with thermometer',keywords:['sick','febre']},
-  {character:'🤕',unicodeName:'face with head-bandage',keywords:['hurt','ferido']},
-  {character:'🤢',unicodeName:'nauseated face',keywords:['sick','enjoado']},
-  {character:'🤮',unicodeName:'face vomiting',keywords:['vomit']},
-  {character:'🤧',unicodeName:'sneezing face',keywords:['sneeze','espirro']},
-  {character:'🥵',unicodeName:'hot face',keywords:['hot','quente']},
-  {character:'🥶',unicodeName:'cold face',keywords:['cold','frio']},
-  {character:'🥴',unicodeName:'woozy face',keywords:['dizzy']},
-  {character:'😵',unicodeName:'face with crossed-out eyes',keywords:['dizzy','zonzo']},
-  {character:'🤯',unicodeName:'exploding head',keywords:['mind blown']},
-  {character:'🤠',unicodeName:'cowboy hat face',keywords:['cowboy']},
-  {character:'🥳',unicodeName:'partying face',keywords:['party','festa']},
-  {character:'🥸',unicodeName:'disguised face',keywords:['disguise']},
   {character:'😎',unicodeName:'smiling face with sunglasses',keywords:['cool','oculos','maneiro']},
-  {character:'🤓',unicodeName:'nerd face',keywords:['nerd']},
-  {character:'🧐',unicodeName:'face with monocle',keywords:['monocle']},
-  {character:'😕',unicodeName:'confused face',keywords:['confused']},
-  {character:'😟',unicodeName:'worried face',keywords:['worried']},
-  {character:'🙁',unicodeName:'slightly frowning face',keywords:['sad']},
-  {character:'☹️',unicodeName:'frowning face',keywords:['sad']},
-  {character:'😮',unicodeName:'face with open mouth',keywords:['surprise']},
-  {character:'😯',unicodeName:'hushed face',keywords:['surprise']},
-  {character:'😲',unicodeName:'astonished face',keywords:['shocked']},
-  {character:'😳',unicodeName:'flushed face',keywords:['embarrassed','envergonhado']},
-  {character:'🥺',unicodeName:'pleading face',keywords:['please','pedido','fofo']},
-  {character:'😦',unicodeName:'frowning face with open mouth',keywords:['sad']},
-  {character:'😧',unicodeName:'anguished face',keywords:['anguished']},
-  {character:'😨',unicodeName:'fearful face',keywords:['fear','medo']},
-  {character:'😰',unicodeName:'anxious face with sweat',keywords:['anxious']},
-  {character:'😥',unicodeName:'sad but relieved face',keywords:['sad']},
-  {character:'😢',unicodeName:'crying face',keywords:['cry','chorar','triste']},
+  {character:'🤔',unicodeName:'thinking face',keywords:['think','pensando','duvida']},
   {character:'😭',unicodeName:'loudly crying face',keywords:['cry','sad','triste','chorando']},
-  {character:'😱',unicodeName:'face screaming in fear',keywords:['scream','medo']},
-  {character:'😖',unicodeName:'confounded face',keywords:['confounded']},
-  {character:'😣',unicodeName:'persevering face',keywords:['persevere']},
-  {character:'😞',unicodeName:'disappointed face',keywords:['disappointed']},
-  {character:'😓',unicodeName:'downcast face with sweat',keywords:['sweat']},
-  {character:'😩',unicodeName:'weary face',keywords:['weary','cansado']},
-  {character:'😫',unicodeName:'tired face',keywords:['tired','cansado']},
-  {character:'🥱',unicodeName:'yawning face',keywords:['yawn','bocejo']},
-  {character:'😤',unicodeName:'face with steam from nose',keywords:['triumph','irritado']},
-  {character:'😡',unicodeName:'enraged face',keywords:['angry','bravo','raiva']},
-  {character:'😠',unicodeName:'angry face',keywords:['angry','bravo']},
-  {character:'🤬',unicodeName:'face with symbols on mouth',keywords:['cursing','xingando']},
-  {character:'😈',unicodeName:'smiling face with horns',keywords:['devil','diabo']},
-  {character:'👿',unicodeName:'angry face with horns',keywords:['devil']},
-  {character:'💀',unicodeName:'skull',keywords:['skull','caveira']},
-  {character:'☠️',unicodeName:'skull and crossbones',keywords:['danger']},
-  {character:'💩',unicodeName:'pile of poo',keywords:['poop','coco']},
-  {character:'🤡',unicodeName:'clown face',keywords:['clown','palhaco']},
-  {character:'👹',unicodeName:'ogre',keywords:['ogre']},
-  {character:'👺',unicodeName:'goblin',keywords:['goblin']},
-  {character:'👻',unicodeName:'ghost',keywords:['ghost','fantasma']},
-  {character:'👽',unicodeName:'alien',keywords:['alien','et']},
-  {character:'👾',unicodeName:'alien monster',keywords:['game']},
-  {character:'🤖',unicodeName:'robot',keywords:['robot','robo']},
-  {character:'👋',unicodeName:'waving hand',keywords:['wave','oi','tchau']},
-  {character:'🤚',unicodeName:'raised back of hand',keywords:['hand']},
-  {character:'🖐️',unicodeName:'hand with fingers splayed',keywords:['hand']},
-  {character:'✋',unicodeName:'raised hand',keywords:['stop','mao']},
-  {character:'🖖',unicodeName:'vulcan salute',keywords:['spock']},
-  {character:'👌',unicodeName:'OK hand',keywords:['ok','certo']},
-  {character:'🤌',unicodeName:'pinched fingers',keywords:['italian']},
-  {character:'🤏',unicodeName:'pinching hand',keywords:['small']},
-  {character:'✌️',unicodeName:'victory hand',keywords:['peace','vitoria']},
-  {character:'🤞',unicodeName:'crossed fingers',keywords:['luck','sorte']},
-  {character:'🤟',unicodeName:'love-you gesture',keywords:['love']},
-  {character:'🤘',unicodeName:'sign of the horns',keywords:['rock']},
-  {character:'🤙',unicodeName:'call me hand',keywords:['call']},
-  {character:'👈',unicodeName:'backhand index pointing left',keywords:['left']},
-  {character:'👉',unicodeName:'backhand index pointing right',keywords:['right']},
-  {character:'👆',unicodeName:'backhand index pointing up',keywords:['up']},
-  {character:'🖕',unicodeName:'middle finger',keywords:['middle finger']},
-  {character:'👇',unicodeName:'backhand index pointing down',keywords:['down']},
-  {character:'☝️',unicodeName:'index pointing up',keywords:['up']},
-  {character:'👍',unicodeName:'thumbs up',keywords:['like','ok','joinha','sim']},
-  {character:'👎',unicodeName:'thumbs down',keywords:['dislike','nao']},
-  {character:'✊',unicodeName:'raised fist',keywords:['fist','forca']},
-  {character:'👊',unicodeName:'oncoming fist',keywords:['punch']},
-  {character:'🤛',unicodeName:'left-facing fist',keywords:['fist']},
-  {character:'🤜',unicodeName:'right-facing fist',keywords:['fist']},
-  {character:'👏',unicodeName:'clapping hands',keywords:['clap','palmas']},
-  {character:'🙌',unicodeName:'raising hands',keywords:['celebrate','aeba']},
-  {character:'👐',unicodeName:'open hands',keywords:['open']},
-  {character:'🤲',unicodeName:'palms up together',keywords:['pray']},
-  {character:'🤝',unicodeName:'handshake',keywords:['deal','parceria','combinado']},
-  {character:'🙏',unicodeName:'folded hands',keywords:['please','thanks','obrigado','oracao']},
-  {character:'💪',unicodeName:'flexed biceps',keywords:['strong','forca']},
-  {character:'❤️',unicodeName:'red heart',keywords:['heart','love','coracao','amor']},
-  {character:'🧡',unicodeName:'orange heart',keywords:['heart']},
-  {character:'💛',unicodeName:'yellow heart',keywords:['heart']},
-  {character:'💚',unicodeName:'green heart',keywords:['heart']},
-  {character:'💙',unicodeName:'blue heart',keywords:['heart']},
-  {character:'💜',unicodeName:'purple heart',keywords:['heart']},
-  {character:'🖤',unicodeName:'black heart',keywords:['heart']},
-  {character:'🤍',unicodeName:'white heart',keywords:['heart']},
-  {character:'🤎',unicodeName:'brown heart',keywords:['heart']},
-  {character:'💔',unicodeName:'broken heart',keywords:['broken','coracao partido']},
-  {character:'❣️',unicodeName:'heart exclamation',keywords:['heart']},
-  {character:'💕',unicodeName:'two hearts',keywords:['love']},
-  {character:'💞',unicodeName:'revolving hearts',keywords:['love']},
-  {character:'💓',unicodeName:'beating heart',keywords:['heart']},
-  {character:'💗',unicodeName:'growing heart',keywords:['heart']},
-  {character:'💖',unicodeName:'sparkling heart',keywords:['heart']},
-  {character:'💘',unicodeName:'heart with arrow',keywords:['cupid']},
-  {character:'💝',unicodeName:'heart with ribbon',keywords:['gift']},
-  {character:'💟',unicodeName:'heart decoration',keywords:['heart']},
-  {character:'✨',unicodeName:'sparkles',keywords:['sparkles','brilho','magia']},
-  {character:'⭐',unicodeName:'star',keywords:['star','estrela']},
-  {character:'🌟',unicodeName:'glowing star',keywords:['star']},
-  {character:'💫',unicodeName:'dizzy',keywords:['dizzy']},
   {character:'🔥',unicodeName:'fire',keywords:['fire','fogo','top','quente']},
-  {character:'💥',unicodeName:'collision',keywords:['boom']},
-  {character:'💢',unicodeName:'anger symbol',keywords:['anger']},
-  {character:'💦',unicodeName:'sweat droplets',keywords:['sweat']},
-  {character:'💨',unicodeName:'dashing away',keywords:['fast']},
+  {character:'❤️',unicodeName:'red heart',keywords:['heart','love','coracao','amor']},
+  {character:'👍',unicodeName:'thumbs up',keywords:['like','ok','joinha','sim']},
+  {character:'🙏',unicodeName:'folded hands',keywords:['please','thanks','obrigado','oracao']},
   {character:'🎉',unicodeName:'party popper',keywords:['party','festa','parabens']},
-  {character:'🎊',unicodeName:'confetti ball',keywords:['party','festa']},
-  {character:'🎈',unicodeName:'balloon',keywords:['balloon','balao']},
-  {character:'🎁',unicodeName:'wrapped gift',keywords:['gift','presente']},
-  {character:'🏆',unicodeName:'trophy',keywords:['trophy','trofeu']},
-  {character:'🥇',unicodeName:'1st place medal',keywords:['gold','primeiro']},
-  {character:'🥈',unicodeName:'2nd place medal',keywords:['silver']},
-  {character:'🥉',unicodeName:'3rd place medal',keywords:['bronze']},
-  {character:'⚽',unicodeName:'soccer ball',keywords:['soccer','futebol']},
-  {character:'🏀',unicodeName:'basketball',keywords:['basket']},
-  {character:'🎯',unicodeName:'bullseye',keywords:['target']},
-  {character:'🎮',unicodeName:'video game',keywords:['game','jogo']},
-  {character:'🎵',unicodeName:'musical note',keywords:['music','musica']},
-  {character:'🎶',unicodeName:'musical notes',keywords:['music']},
-  {character:'📷',unicodeName:'camera',keywords:['camera','foto']},
-  {character:'📸',unicodeName:'camera with flash',keywords:['camera']},
-  {character:'📱',unicodeName:'mobile phone',keywords:['phone','celular']},
-  {character:'💻',unicodeName:'laptop',keywords:['computer','pc']},
-  {character:'⌚',unicodeName:'watch',keywords:['watch','relogio']},
-  {character:'💡',unicodeName:'light bulb',keywords:['idea','ideia']},
-  {character:'🔒',unicodeName:'locked',keywords:['lock','cadeado']},
-  {character:'🔓',unicodeName:'unlocked',keywords:['unlock']},
-  {character:'🔑',unicodeName:'key',keywords:['key','chave']},
-  {character:'✅',unicodeName:'check mark button',keywords:['check','ok','certo']},
-  {character:'❌',unicodeName:'cross mark',keywords:['x','errado','nao']},
-  {character:'❓',unicodeName:'question mark',keywords:['question','duvida']},
-  {character:'❗',unicodeName:'exclamation mark',keywords:['exclamation']},
-  {character:'💯',unicodeName:'hundred points',keywords:['100','cem']},
-  {character:'🔔',unicodeName:'bell',keywords:['bell','sino']},
-  {character:'💤',unicodeName:'zzz',keywords:['sleep','sono']},
-  {character:'🐶',unicodeName:'dog face',keywords:['dog','cachorro']},
-  {character:'🐱',unicodeName:'cat face',keywords:['cat','gato']},
-  {character:'🐭',unicodeName:'mouse face',keywords:['mouse']},
-  {character:'🐹',unicodeName:'hamster',keywords:['hamster']},
-  {character:'🐰',unicodeName:'rabbit face',keywords:['rabbit','coelho']},
-  {character:'🦊',unicodeName:'fox',keywords:['fox']},
-  {character:'🐻',unicodeName:'bear',keywords:['bear','urso']},
-  {character:'🐼',unicodeName:'panda',keywords:['panda']},
-  {character:'🐨',unicodeName:'koala',keywords:['koala']},
-  {character:'🐯',unicodeName:'tiger face',keywords:['tiger']},
-  {character:'🦁',unicodeName:'lion',keywords:['lion']},
-  {character:'🐮',unicodeName:'cow face',keywords:['cow']},
-  {character:'🐷',unicodeName:'pig face',keywords:['pig']},
-  {character:'🐸',unicodeName:'frog',keywords:['frog']},
-  {character:'🐵',unicodeName:'monkey face',keywords:['monkey']},
-  {character:'🙈',unicodeName:'see-no-evil monkey',keywords:['monkey']},
-  {character:'🙉',unicodeName:'hear-no-evil monkey',keywords:['monkey']},
-  {character:'🙊',unicodeName:'speak-no-evil monkey',keywords:['monkey']},
-  {character:'🦄',unicodeName:'unicorn',keywords:['unicorn']},
-  {character:'🐝',unicodeName:'honeybee',keywords:['bee']},
-  {character:'🦋',unicodeName:'butterfly',keywords:['butterfly']},
-  {character:'🌸',unicodeName:'cherry blossom',keywords:['flower','flor']},
-  {character:'🌹',unicodeName:'rose',keywords:['rose','rosa']},
-  {character:'🌻',unicodeName:'sunflower',keywords:['sunflower']},
-  {character:'🌈',unicodeName:'rainbow',keywords:['rainbow','arcoiris']},
-  {character:'☀️',unicodeName:'sun',keywords:['sun','sol']},
-  {character:'🌙',unicodeName:'crescent moon',keywords:['moon','lua']},
-  {character:'⚡',unicodeName:'high voltage',keywords:['lightning','raio']},
-  {character:'❄️',unicodeName:'snowflake',keywords:['snow','neve']},
-  {character:'🌊',unicodeName:'water wave',keywords:['wave','onda']},
-  {character:'🍎',unicodeName:'red apple',keywords:['apple','maca']},
-  {character:'🍕',unicodeName:'pizza',keywords:['pizza']},
-  {character:'🍔',unicodeName:'hamburger',keywords:['burger']},
-  {character:'🍟',unicodeName:'french fries',keywords:['fries']},
-  {character:'🌮',unicodeName:'taco',keywords:['taco']},
-  {character:'🍣',unicodeName:'sushi',keywords:['sushi']},
-  {character:'🍦',unicodeName:'soft ice cream',keywords:['icecream']},
-  {character:'🍩',unicodeName:'doughnut',keywords:['donut']},
-  {character:'🍪',unicodeName:'cookie',keywords:['cookie']},
-  {character:'🎂',unicodeName:'birthday cake',keywords:['cake','bolo']},
-  {character:'☕',unicodeName:'hot beverage',keywords:['coffee','cafe']},
-  {character:'🍺',unicodeName:'beer mug',keywords:['beer','cerveja']},
-  {character:'🍷',unicodeName:'wine glass',keywords:['wine','vinho']}
+  {character:'✨',unicodeName:'sparkles',keywords:['sparkles','brilho','magia']},
+  {character:'🙌',unicodeName:'raising hands',keywords:['celebrate','hooray','aeba']},
+  {character:'👏',unicodeName:'clapping hands',keywords:['clap','palmas','mandou bem']},
+  {character:'🤩',unicodeName:'star struck',keywords:['star','wow','incrivel']},
+  {character:'😴',unicodeName:'sleeping face',keywords:['sleep','sono','dormindo']},
+  {character:'😡',unicodeName:'enraged face',keywords:['angry','bravo','raiva']},
+  {character:'🤝',unicodeName:'handshake',keywords:['deal','parceria','combinado']}
 ];
-
 let chatsData=[],currentTab='contatos',currentChatId=null,searchQuery='',activeAttachmentType=null,musicSearchTimeout=null,activePreviewAudio=null,activeChatAudio=null,igCurrentType='gif',igSearchTimeout=null,openEmojiCache=null,nostrPool=null,currentUserPubkey=null,currentUserNpub=null,dmSubscription=null,presenceSub=null,presenceTimer=null,presenceListRefreshTimer=null,notesMomentsSub=null;
 const presenceMap=new Map(),seenMessageIds=new Set();
 let storyQueue=[],storyUserIndex=0,storySlideIndex=0,storyProgressTimer=null,storyProgressStart=0,storyPaused=false,storyActiveVideo=null,contactQrScanStream=null,contactQrScanRaf=null,notesMap=new Map(),viewingNotePubkey=null,listMode='story',pendingNoteMusic=null,noteMusicSearchTimeout=null,activeNotePreviewAudio=null,activeNoteViewerAudio=null,noteMusicCurrentPlaylist='pop hits',momentsMap=new Map();
@@ -1157,12 +935,65 @@ function renderEmojiListIntoGrid(grid, list, query){
   grid.appendChild(frag);
 }
 
-/** Carrega emojis locais (Unicode). O desenho vem da fonte nativa do dispositivo. */
-function loadOpenEmojis(query){
+function githubEmojiUrlToCharacter(url){
+  if(!url||typeof url!=='string')return '';
+  const match=url.match(/\/unicode\/([0-9a-f-]+)(?:\?|$)/i);
+  if(!match||!match[1])return '';
+  try{
+    const parts=match[1]
+      .split('-')
+      .map(part=>parseInt(part,16))
+      .filter(n=>Number.isFinite(n)&&n>0);
+    if(!parts.length)return '';
+    // Garante apresentação colorida nativa do dispositivo (VS16) quando for símbolo base de 1 codepoint
+    if(parts.length===1&&parts[0]<0x1F000){
+      parts.push(0xFE0F);
+    }
+    return String.fromCodePoint(...parts);
+  }catch{
+    return '';
+  }
+}
+
+function normalizeGitHubEmojis(data){
+  if(!data||typeof data!=='object')return[];
+  const byChar=new Map();
+  for(const[shortcode,url]of Object.entries(data)){
+    const character=githubEmojiUrlToCharacter(url);
+    if(!character)continue;
+    const cleanName=shortcode.replace(/_/g,' ');
+    if(byChar.has(character)){
+      const ex=byChar.get(character);
+      ex.keywords.push(shortcode,cleanName);
+    }else{
+      byChar.set(character,{
+        character,
+        unicodeName:cleanName,
+        slug:shortcode,
+        keywords:[shortcode,cleanName]
+      });
+    }
+  }
+  return Array.from(byChar.values());
+}
+
+async function loadOpenEmojis(query){
   const grid=document.getElementById('igGridContainer');
   if(!grid)return;
   if(!openEmojiCache){
-    openEmojiCache=DEVICE_EMOJIS;
+    grid.innerHTML=`<div style="grid-column:1 / -1;text-align:center;padding:24px;color:#8696a0">Carregando emojis…</div>`;
+    try{
+      const res=await fetch(OPEN_EMOJI_API_URL,{
+        headers:{'Accept':'application/vnd.github+json'}
+      });
+      if(!res.ok)throw new Error('HTTP '+res.status);
+      const data=await res.json();
+      const parsed=normalizeGitHubEmojis(data);
+      openEmojiCache=parsed.length?parsed:FALLBACK_EMOJIS;
+    }catch(e){
+      console.warn('loadOpenEmojis fallback:',e);
+      openEmojiCache=FALLBACK_EMOJIS;
+    }
   }
   renderEmojiListIntoGrid(grid,openEmojiCache,query);
 }
