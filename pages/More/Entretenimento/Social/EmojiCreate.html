@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Criar Emoji Personalizado · LoreSocial</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script type="module">
+import * as NostrTools from 'https://esm.sh/nostr-tools@2.10.4';
+import {hexToBytes} from 'https://esm.sh/@noble/hashes@1.4.0/utils';
+window.NostrTools=NostrTools;window.nostrHexToBytes=hexToBytes;
+</script>
+<style>
+:root{--primary-bg:#fff;--secondary-color:#6c5ce7;--secondary-hover:#5b4be2;--light-violet:#f3f0ff;--gray-bg:#f8f9fa;--text-main:#2d3436;--text-muted:#636e72;--border-color:#dfe6e9;--danger:#e74c3c}
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif}
+html,body{min-height:100%;min-height:100dvh;background:var(--light-violet);color:var(--text-main)}
+body{display:flex;justify-content:center;align-items:stretch}
+.page-shell{width:100%;max-width:520px;min-height:100dvh;background:var(--primary-bg);display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(108,92,231,.1)}
+.topbar{flex-shrink:0;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border-color);background:var(--primary-bg);position:sticky;top:0;z-index:10}
+.topbar-left{display:flex;align-items:center;gap:12px}
+.back-btn{background:none;border:none;color:var(--text-muted);font-size:18px;cursor:pointer;padding:4px}
+.back-btn:hover{color:var(--secondary-color)}
+.topbar-title{font-size:17px;font-weight:700;color:var(--text-main);display:flex;align-items:center;gap:8px}
+.topbar-title i{color:var(--secondary-color)}
+.content{flex:1;padding:20px;display:flex;flex-direction:column;gap:18px;padding-bottom:max(24px,env(safe-area-inset-bottom))}
+.preview-card{background:var(--gray-bg);border:1px solid var(--border-color);border-radius:16px;padding:20px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.emoji-stage{width:96px;height:96px;border-radius:20px;background:var(--primary-bg);border:2px dashed var(--border-color);display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
+.emoji-stage img{width:72px;height:72px;object-fit:contain;display:none}
+.emoji-stage img.show{display:block}
+.emoji-placeholder{color:var(--text-muted);font-size:28px}
+.preview-code{font-size:13px;font-weight:700;color:var(--secondary-color);background:var(--light-violet);padding:5px 12px;border-radius:20px}
+.field-group{display:flex;flex-direction:column;gap:6px}
+.field-label{font-size:13px;font-weight:600;color:var(--text-main)}
+.field-hint{font-size:11px;color:var(--text-muted)}
+.input-control{width:100%;padding:12px 14px;border:1px solid var(--border-color);border-radius:12px;outline:none;font-size:14px;background:var(--gray-bg);color:var(--text-main)}
+.input-control:focus{border-color:var(--secondary-color);background:var(--primary-bg)}
+.upload-row{display:flex;gap:10px;align-items:center}
+.secondary-btn{padding:11px 14px;border-radius:12px;border:1px solid var(--border-color);background:var(--gray-bg);color:var(--text-main);font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.secondary-btn:hover{border-color:var(--secondary-color);color:var(--secondary-color);background:var(--light-violet)}
+.primary-btn{width:100%;padding:13px 16px;border:none;border-radius:12px;background:var(--secondary-color);color:#fff;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
+.primary-btn:hover:not(:disabled){background:var(--secondary-hover)}
+.primary-btn:disabled{opacity:.55;cursor:not-allowed}
+.status-msg{font-size:12px;color:var(--text-muted);text-align:center;min-height:18px;line-height:1.4}
+.status-msg.error{color:var(--danger)}
+.status-msg.ok{color:#00896f;font-weight:600}
+</style>
+</head>
+<body>
+<div class="page-shell">
+<div class="topbar">
+<div class="topbar-left">
+<button type="button" class="back-btn" id="backBtn" title="Voltar"><i class="fa-solid fa-arrow-left"></i></button>
+<div class="topbar-title"><i class="fa-regular fa-face-smile"></i><span>Criar Emoji</span></div>
+</div>
+</div>
+
+<div class="content">
+<div class="preview-card">
+<div class="emoji-stage" id="emojiStage">
+<i class="fa-regular fa-face-smile emoji-placeholder" id="emojiPlaceholder"></i>
+<img id="emojiPreviewImg" alt="Prévia do emoji">
+</div>
+<div class="preview-code" id="previewCode">:meu_emoji:</div>
+</div>
+
+<div class="field-group">
+<label class="field-label" for="shortcodeInput">Atalho / Código do emoji</label>
+<input type="text" class="input-control" id="shortcodeInput" placeholder="ex: cafe_quente" maxlength="32" autocomplete="off">
+<span class="field-hint">Use letras, números, sublinhado (_) ou hífen (-). Será inserido como :codigo:.</span>
+</div>
+
+<div class="field-group">
+<label class="field-label" for="emojiUrlInput">Imagem do emoji (URL ou arquivo)</label>
+<input type="text" class="input-control" id="emojiUrlInput" placeholder="https://... (PNG, GIF ou WebP)" autocomplete="off">
+<div class="upload-row">
+<button type="button" class="secondary-btn" id="pickFileBtn"><i class="fa-solid fa-upload"></i> Enviar imagem</button>
+<input type="file" id="emojiFileInput" accept="image/*" style="display:none">
+<span class="field-hint" id="fileInfoLabel">PNG ou GIF pequeno recomendado</span>
+</div>
+</div>
+
+<button type="button" class="primary-btn" id="publishEmojiBtn"><i class="fa-solid fa-cloud-arrow-up"></i> Publicar emoji na rede</button>
+<div class="status-msg" id="statusMsg"></div>
+</div>
+</div>
+
+<script>
+(function(){const L='./Social.html';if(localStorage.getItem('isLoggedIn')!=='true'||!localStorage.getItem('nostr_session')){window.location.replace(L);return}try{const p=JSON.parse(localStorage.getItem('nostr_session'));if(!p.privateKeyHex||!p.pubkey)throw 0}catch{localStorage.removeItem('isLoggedIn');localStorage.removeItem('nostr_session');window.location.replace(L)}})();
+
+const NORST_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://relay.nostr.band'];
+const CUSTOM_MEDIA_KIND=30078;
+
+const shortcodeInput=document.getElementById('shortcodeInput');
+const emojiUrlInput=document.getElementById('emojiUrlInput');
+const emojiFileInput=document.getElementById('emojiFileInput');
+const pickFileBtn=document.getElementById('pickFileBtn');
+const publishEmojiBtn=document.getElementById('publishEmojiBtn');
+const previewCode=document.getElementById('previewCode');
+const emojiPreviewImg=document.getElementById('emojiPreviewImg');
+const emojiPlaceholder=document.getElementById('emojiPlaceholder');
+const fileInfoLabel=document.getElementById('fileInfoLabel');
+const statusMsg=document.getElementById('statusMsg');
+
+let nostrPool=null;
+let currentUserPubkey=null;
+
+function getNostrSession(){try{return JSON.parse(localStorage.getItem('nostr_session')||'null')}catch{return null}}
+function getPrivateKeyBytes(){const s=getNostrSession();if(!s?.privateKeyHex)return null;try{if(window.nostrHexToBytes)return window.nostrHexToBytes(s.privateKeyHex);const hex=s.privateKeyHex,out=new Uint8Array(hex.length/2);for(let i=0;i<out.length;i++)out[i]=parseInt(hex.substr(i*2,2),16);return out}catch{return null}}
+function waitForNostrTools(maxMs=6000){return new Promise(r=>{if(window.NostrTools)return r(true);const t0=Date.now(),id=setInterval(()=>{if(window.NostrTools||Date.now()-t0>maxMs){clearInterval(id);r(!!window.NostrTools)}},100)})}
+
+function sanitizeCode(raw){
+  return String(raw||'').trim().replace(/^:+|:+$/g,'').replace(/[^a-zA-Z0-9_-]/g,'').toLowerCase().slice(0,32);
+}
+
+function setStatus(msg,type=''){
+  statusMsg.textContent=msg||'';
+  statusMsg.className='status-msg'+(type?' '+type:'');
+}
+
+function updatePreview(){
+  const code=sanitizeCode(shortcodeInput.value);
+  previewCode.textContent=code?`:${code}:`:':meu_emoji:';
+  const url=(emojiUrlInput.value||'').trim();
+  if(url){
+    emojiPreviewImg.src=url;
+    emojiPreviewImg.classList.add('show');
+    emojiPlaceholder.style.display='none';
+  }else{
+    emojiPreviewImg.removeAttribute('src');
+    emojiPreviewImg.classList.remove('show');
+    emojiPlaceholder.style.display='block';
+  }
+}
+
+emojiPreviewImg.addEventListener('error',()=>{
+  emojiPreviewImg.classList.remove('show');
+  emojiPlaceholder.style.display='block';
+});
+
+shortcodeInput.addEventListener('input',updatePreview);
+emojiUrlInput.addEventListener('input',updatePreview);
+
+document.getElementById('backBtn').addEventListener('click',()=>{
+  if(document.referrer&&document.referrer.includes(location.host)){history.back()}
+  else{window.location.href='./Chat.html'}
+});
+
+function uint8ToHex(arr){return Array.from(arr).map(b=>b.toString(16).padStart(2,'0')).join('')}
+async function sha256HexOfBlob(blob){const buf=await blob.arrayBuffer();const hash=await crypto.subtle.digest('SHA-256',buf);return uint8ToHex(new Uint8Array(hash))}
+function base64FromUtf8(str){return btoa(unescape(encodeURIComponent(str)))}
+async function buildNip98AuthHeader(url,method,payloadHashHex){const sk=getPrivateKeyBytes();if(!sk||!window.NostrTools)return null;const tags=[['u',url],['method',method.toUpperCase()]];if(payloadHashHex)tags.push(['payload',payloadHashHex]);const signed=NostrTools.finalizeEvent({kind:27235,created_at:Math.floor(Date.now()/1000),tags,content:''},sk);return'Nostr '+base64FromUtf8(JSON.stringify(signed))}
+async function buildBlossomAuthHeader(sha256,verb){const sk=getPrivateKeyBytes();if(!sk||!window.NostrTools)return null;const signed=NostrTools.finalizeEvent({kind:24242,created_at:Math.floor(Date.now()/1000),tags:[['t',verb||'upload'],['x',sha256],['expiration',String(Math.floor(Date.now()/1000)+300)]],content:'Upload emoji'},sk);return'Nostr '+base64FromUtf8(JSON.stringify(signed))}
+function extractUploadUrl(data){if(!data)return null;if(typeof data==='string'&&data.startsWith('http'))return data;if(data.url)return data.url;if(data.data?.[0]?.url)return data.data[0].url;if(data.data?.link)return data.data.link;if(Array.isArray(data)&&data[0]?.url)return data[0].url;if(data.nip94_event?.tags){const t=data.nip94_event.tags.find(x=>x[0]==='url');if(t?.[1])return t[1]}if(Array.isArray(data.tags)){const t=data.tags.find(x=>x[0]==='url');if(t?.[1])return t[1]}return null}
+
+async function uploadToNostrMedia(file){
+  const sha256=await sha256HexOfBlob(file);
+  const nbEndpoints=['https://nostr.build/api/v2/upload/files','https://nostr.build/api/v2/nip96/upload'];
+  for(const endpoint of nbEndpoints){
+    try{
+      const form=new FormData();
+      form.append('fileToUpload',file,file.name||'emoji.png');
+      form.append('file',file,file.name||'emoji.png');
+      const headers={};
+      const auth=await buildNip98AuthHeader(endpoint,'POST',sha256);
+      if(auth)headers['Authorization']=auth;
+      const res=await fetch(endpoint,{method:'POST',body:form,headers});
+      if(res.status!==200&&res.status!==201&&res.status!==202)continue;
+      const data=await res.json().catch(()=>null);
+      const url=extractUploadUrl(data);
+      if(url)return url;
+    }catch{}
+  }
+  const blossomServers=['https://blossom.primal.net','https://cdn.satellite.earth','https://blossom.nostr.band','https://nostrmedia.com'];
+  for(const base of blossomServers){
+    try{
+      const uploadUrl=base.replace(/\/$/,'')+'/upload';
+      const auth=await buildBlossomAuthHeader(sha256,'upload');
+      const headers={'Content-Type':file.type||'application/octet-stream'};
+      if(auth)headers['Authorization']=auth;
+      const res=await fetch(uploadUrl,{method:'PUT',body:file,headers});
+      if(!res.ok&&res.status!==202)continue;
+      const data=await res.json().catch(()=>null);
+      const url=extractUploadUrl(data)||(data?.sha256?`${base.replace(/\/$/,'')}/${data.sha256}`:null);
+      if(url)return url;
+      if(data?.sha256)return`${base.replace(/\/$/,'')}/${data.sha256}`;
+    }catch{}
+  }
+  throw new Error('Não foi possível enviar a imagem para a rede.');
+}
+
+pickFileBtn.addEventListener('click',()=>emojiFileInput.click());
+
+emojiFileInput.addEventListener('change',async e=>{
+  const file=e.target.files?.[0];
+  e.target.value='';
+  if(!file)return;
+  if(!file.type.startsWith('image/')){
+    setStatus('Selecione um arquivo de imagem válido.','error');
+    return;
+  }
+  publishEmojiBtn.disabled=true;
+  fileInfoLabel.textContent=file.name;
+  setStatus('Enviando imagem para a rede...');
+  try{
+    const url=await uploadToNostrMedia(file);
+    emojiUrlInput.value=url;
+    if(!sanitizeCode(shortcodeInput.value)){
+      const baseName=file.name.replace(/\.[^.]+$/,'');
+      shortcodeInput.value=sanitizeCode(baseName);
+    }
+    updatePreview();
+    setStatus('Imagem enviada com sucesso.','ok');
+  }catch(err){
+    setStatus(err.message||'Falha no upload da imagem.','error');
+  }finally{
+    publishEmojiBtn.disabled=false;
+  }
+});
+
+publishEmojiBtn.addEventListener('click',async()=>{
+  const code=sanitizeCode(shortcodeInput.value);
+  const url=(emojiUrlInput.value||'').trim();
+  if(!code){
+    setStatus('Informe um código válido para o emoji.','error');
+    shortcodeInput.focus();
+    return;
+  }
+  if(!url||(!url.startsWith('https://')&&!url.startsWith('http://'))){
+    setStatus('Informe uma URL válida (https://) ou envie uma imagem.','error');
+    emojiUrlInput.focus();
+    return;
+  }
+  const sk=getPrivateKeyBytes();
+  if(!sk||!window.NostrTools||!currentUserPubkey){
+    setStatus('Sessão inválida. Faça login novamente.','error');
+    return;
+  }
+  publishEmojiBtn.disabled=true;
+  setStatus('Publicando emoji na rede Nostr...');
+  try{
+    if(!nostrPool)nostrPool=new NostrTools.SimplePool();
+    const now=Date.now();
+    const dTag='emoji-'+code+'-'+String(currentUserPubkey).substring(0,10);
+    const payload={
+      lore:1,
+      type:'custom_emoji',
+      shortcode:code,
+      name:code,
+      url,
+      createdAt:now
+    };
+    const signed=NostrTools.finalizeEvent({
+      kind:CUSTOM_MEDIA_KIND,
+      created_at:Math.floor(now/1000),
+      tags:[
+        ['d',dTag],
+        ['t','loresocial-emoji'],
+        ['t','loresocial-media'],
+        ['emoji',code,url]
+      ],
+      content:JSON.stringify(payload)
+    },sk);
+    await Promise.any(nostrPool.publish(NORST_RELAYS,signed));
+    setStatus(`Emoji :${code}: publicado na rede!`,'ok');
+    setTimeout(()=>{
+      window.location.href='./Chat.html';
+    },700);
+  }catch(err){
+    console.error(err);
+    setStatus('Erro ao publicar o emoji na rede.','error');
+    publishEmojiBtn.disabled=false;
+  }
+});
+
+(async function init(){
+  await waitForNostrTools();
+  const s=getNostrSession();
+  currentUserPubkey=s?.pubkey||null;
+  if(window.NostrTools&&!nostrPool)nostrPool=new NostrTools.SimplePool();
+  updatePreview();
+})();
+</script>
+</body>
+</html>
