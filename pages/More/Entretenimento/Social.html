@@ -84,10 +84,14 @@
 .fb-post-menu-item{width:100%;text-align:left;padding:10px 12px;border:none;background:transparent;border-radius:8px;font-size:13px;font-weight:500;color:#050505;cursor:pointer;display:flex;align-items:center;gap:10px}
 .fb-post-menu-item:hover{background:#f0f2f5}
 .fb-post-menu-item.danger{color:#e41e3f}
-.fb-post-follow-btn{font-size:12px;font-weight:600;padding:4px 10px;border-radius:9999px;border:1px solid #e4e6eb;background:#fff;color:#7c3aed;cursor:pointer;white-space:nowrap}
-.fb-post-follow-btn.following{background:#f0f2f5;color:#65676b;border-color:transparent}
-.fb-post-follow-btn:hover{background:#f5f3ff}
-.fb-post-follow-btn.following:hover{background:#e4e6eb}
+.fb-post-nav-wrap{position:relative;flex-shrink:0}
+.fb-post-nav-btn{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:9999px;border:1px solid #e4e6eb;background:#fff;color:#7c3aed;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}
+.fb-post-nav-btn:hover,.fb-post-nav-btn.open{background:#f5f3ff;border-color:#c4b5fd}
+.fb-post-nav-dropdown{display:none;position:absolute;left:0;top:calc(100% + 4px);min-width:176px;background:#fff;border:1px solid #e4e6eb;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.12);z-index:45;padding:6px;overflow:hidden}
+.fb-post-nav-dropdown.open{display:block}
+.fb-post-nav-item{width:100%;text-align:left;padding:8px 12px;border:none;background:transparent;border-radius:8px;font-size:12.5px;font-weight:500;color:#050505;cursor:pointer;display:flex;align-items:center;gap:9px;text-decoration:none}
+.fb-post-nav-item:hover{background:#f5f3ff;color:#7c3aed}
+.fb-post-nav-item i{width:14px;text-align:center;color:#7c3aed}
 
 .suggest-stories-wrap{background:#fff;border:1px solid #e4e6eb;border-radius:.5rem;margin-bottom:.75rem;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.04);position:relative;width:100%}
 .suggest-stories-header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px 4px}
@@ -1044,7 +1048,7 @@ window.addEventListener('DOMContentLoaded', () => {
       if (icon) { icon.classList.toggle('fa-eye', !isPass); icon.classList.toggle('fa-eye-slash', isPass); }
     });
   }
-  document.addEventListener('click', () => closeAllPostMenus());
+  document.addEventListener('click', () => { closeAllPostMenus(); closeAllPostNavMenus(); });
   const igSearch = document.getElementById('igSearchInput');
   if (igSearch) {
     igSearch.addEventListener('input', (e) => {
@@ -1516,6 +1520,47 @@ async function fetchProfiles(pubkeys) {
 }
 function getProfilePicture(pubkey) { return profileCache.get(pubkey)?.picture || ''; }
 
+window.closeAllPostNavMenus = function() {
+  document.querySelectorAll('.fb-post-nav-dropdown.open').forEach(el => el.classList.remove('open'));
+  document.querySelectorAll('.fb-post-nav-btn.open').forEach(el => el.classList.remove('open'));
+};
+window.togglePostNavMenu = function(menuId, btnEl, event) {
+  if (event) { event.stopPropagation(); event.preventDefault(); }
+  const menu = document.getElementById(menuId);
+  const wasOpen = menu?.classList.contains('open');
+  closeAllPostNavMenus();
+  closeAllPostMenus();
+  if (menu && !wasOpen) {
+    menu.classList.add('open');
+    btnEl?.classList.add('open');
+  }
+};
+window.navigateFromPostOptions = function(target, event) {
+  if (event) { event.stopPropagation(); }
+  closeAllPostNavMenus();
+  if (target === 'criar') {
+    if (window.innerWidth >= 768) {
+      switchSection('feed');
+      const area = document.getElementById('postTextArea');
+      area?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => area?.focus(), 200);
+    } else {
+      switchSection('postar');
+    }
+  } else if (target === 'salvos') {
+    window.location.href = './Social/Mais/Index.html#salvos';
+  } else if (target === 'amigos') {
+    window.location.href = './Social/Bate-papo.html';
+  } else if (target === 'meus-posts') {
+    if (currentUserData.pubkey) {
+      openUserProfileModal(currentUserData.pubkey);
+    } else {
+      alert('Faça login para ver seus posts.');
+      openAuthModal();
+    }
+  }
+};
+
 function buildFbPostHtml(ev, p, options = {}) {
   const compact = options.compact || false;
   const displayName = '@' + p.name;
@@ -1547,11 +1592,12 @@ function buildFbPostHtml(ev, p, options = {}) {
   const isFollowing = followingList.has(ev.pubkey);
   const isPrioritized = prioritizeCreators.has(ev.pubkey);
   const isDismissed = dismissCreators.has(ev.pubkey);
-  const followBtn = isMe ? '' : `<button type="button" data-follow-btn="${ev.pubkey}" onclick="toggleFollowFromPost('${ev.pubkey}', event)" class="fb-post-follow-btn ${isFollowing ? 'following' : ''}">${isFollowing ? 'Seguindo' : 'Seguir'}</button>`;
+  const navMenuId = `post-nav-${ev.id}-${compact ? 'c' : 'f'}`;
+  const optionsBtnHtml = `<div class="fb-post-nav-wrap" onclick="event.stopPropagation()"><button type="button" class="fb-post-nav-btn" onclick="togglePostNavMenu('${navMenuId}', this, event)" aria-haspopup="true" aria-expanded="false"><i class="fa-solid fa-bars-staggered text-[11px]"></i><span>Opções</span><i class="fa-solid fa-chevron-down text-[10px]"></i></button><div id="${navMenuId}" class="fb-post-nav-dropdown"><button type="button" class="fb-post-nav-item" onclick="navigateFromPostOptions('criar', event)"><i class="fa-solid fa-square-plus"></i><span>Criar</span></button><button type="button" class="fb-post-nav-item" onclick="navigateFromPostOptions('salvos', event)"><i class="fa-regular fa-bookmark"></i><span>Salvos</span></button><button type="button" class="fb-post-nav-item" onclick="navigateFromPostOptions('amigos', event)"><i class="fa-solid fa-user-group"></i><span>Amigos</span></button><button type="button" class="fb-post-nav-item" onclick="navigateFromPostOptions('meus-posts', event)"><i class="fa-solid fa-layer-group"></i><span>Meus posts</span></button></div></div>`;
   const menuHtml = isMe ? '' : `<div class="fb-post-menu" onclick="event.stopPropagation()"><button type="button" class="fb-post-menu-btn" onclick="togglePostMenu('${ev.id}', event)" title="Opções"><i class="fa-solid fa-ellipsis-vertical"></i></button><div id="post-menu-${ev.id}" class="fb-post-menu-dropdown"><button type="button" class="fb-post-menu-item" onclick="toggleFollowFromPost('${ev.pubkey}', event)"><i class="fa-solid ${isFollowing ? 'fa-user-check' : 'fa-user-plus'}"></i>${isFollowing ? 'Deixar de seguir' : 'Seguir'}</button><button type="button" class="fb-post-menu-item" onclick="prioritizeCreator('${ev.pubkey}', event)"><i class="fa-solid fa-arrow-up"></i>${isPrioritized ? 'Remover prioridade' : 'Priorizar criador'}</button><button type="button" class="fb-post-menu-item ${isDismissed ? '' : 'danger'}" onclick="dismissCreator('${ev.pubkey}', event)"><i class="fa-solid fa-eye-slash"></i>${isDismissed ? 'Parar de desprezar' : 'Desprezar criador'}</button></div></div>`;
   const followingBadge = isFollowing ? '<span>·</span><span class="text-secondary font-medium text-[12px]">Seguindo</span>' : '';
   const prioBadge = isPrioritized ? '<span>·</span><span class="text-amber-600 font-medium text-[12px]">Priorizado</span>' : '';
-  return `<div class="fb-post"><div class="fb-post-inner"><div class="fb-post-header"><div class="fb-avatar ${avSize}" onclick="openUserProfileModal('${ev.pubkey}')">${avatar}</div><div class="min-w-0 flex-1"><div class="flex items-center gap-2 flex-wrap"><div class="fb-author" onclick="openUserProfileModal('${ev.pubkey}')">${escapeHtml(displayName)}</div>${followBtn}</div><div class="fb-meta"><span>${timeAgo}</span>${followingBadge}${prioBadge}<span>·</span><button type="button" onclick="translatePostText('${ev.id}','${esc}')" class="text-[12px] text-secondary font-medium hover:underline">Traduzir</button></div></div>${menuHtml}</div>${warning}${textHtml}<div id="translation-${ev.id}" class="hidden mb-2"></div></div>${mediaHtml || ''}<div class="fb-stats"><button type="button" onclick="openLikesModal('${ev.id}')" class="hover:underline"><i class="fa-solid fa-thumbs-up text-[#1877f2] text-xs mr-1"></i><span id="like-count-${ev.id}">${likesCount}</span></button><button type="button" onclick="openCommentsModal('${ev.id}','${ev.pubkey}')" class="hover:underline"><span id="comment-count-${ev.id}">${commentsCount}</span> comentário${commentsCount === 1 ? '' : 's'}</button></div><div class="fb-actions"><button type="button" id="like-btn-${ev.id}" onclick="toggleLikePost('${ev.id}','${ev.pubkey}')" class="${likeClass}"><i class="${likeIcon}"></i><span>${likeLabel}</span></button><button type="button" onclick="openCommentsModal('${ev.id}','${ev.pubkey}')" class="fb-action-btn"><i class="fa-regular fa-comment"></i><span>Comentar</span></button><button type="button" onclick="sharePost('${ev.id}','${esc}')" class="fb-action-btn"><i class="fa-solid fa-share"></i><span>Compartilhar</span></button></div></div>`;
+  return `<div class="fb-post"><div class="fb-post-inner"><div class="fb-post-header"><div class="fb-avatar ${avSize}" onclick="openUserProfileModal('${ev.pubkey}')">${avatar}</div><div class="min-w-0 flex-1"><div class="flex items-center gap-2 flex-wrap"><div class="fb-author" onclick="openUserProfileModal('${ev.pubkey}')">${escapeHtml(displayName)}</div>${optionsBtnHtml}</div><div class="fb-meta"><span>${timeAgo}</span>${followingBadge}${prioBadge}<span>·</span><button type="button" onclick="translatePostText('${ev.id}','${esc}')" class="text-[12px] text-secondary font-medium hover:underline">Traduzir</button></div></div>${menuHtml}</div>${warning}${textHtml}<div id="translation-${ev.id}" class="hidden mb-2"></div></div>${mediaHtml || ''}<div class="fb-stats"><button type="button" onclick="openLikesModal('${ev.id}')" class="hover:underline"><i class="fa-solid fa-thumbs-up text-[#1877f2] text-xs mr-1"></i><span id="like-count-${ev.id}">${likesCount}</span></button><button type="button" onclick="openCommentsModal('${ev.id}','${ev.pubkey}')" class="hover:underline"><span id="comment-count-${ev.id}">${commentsCount}</span> comentário${commentsCount === 1 ? '' : 's'}</button></div><div class="fb-actions"><button type="button" id="like-btn-${ev.id}" onclick="toggleLikePost('${ev.id}','${ev.pubkey}')" class="${likeClass}"><i class="${likeIcon}"></i><span>${likeLabel}</span></button><button type="button" onclick="openCommentsModal('${ev.id}','${ev.pubkey}')" class="fb-action-btn"><i class="fa-regular fa-comment"></i><span>Comentar</span></button><button type="button" onclick="sharePost('${ev.id}','${esc}')" class="fb-action-btn"><i class="fa-solid fa-share"></i><span>Compartilhar</span></button></div></div>`;
 }
 
 window.closeAllPostMenus = function() { document.querySelectorAll('.fb-post-menu-dropdown.open').forEach(el => el.classList.remove('open')); };
@@ -1560,6 +1606,7 @@ window.togglePostMenu = function(postId, event) {
   const menu = document.getElementById(`post-menu-${postId}`);
   const wasOpen = menu?.classList.contains('open');
   closeAllPostMenus();
+  closeAllPostNavMenus();
   if (menu && !wasOpen) menu.classList.add('open');
 };
 window.toggleFollowFromPost = async function(pubkey, event) { if (event) event.stopPropagation(); await toggleFollowUser(pubkey); };
