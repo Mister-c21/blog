@@ -185,6 +185,7 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 .message img.message-custom-emoji{display:inline-block;width:22px;height:22px;max-height:22px;border-radius:4px;vertical-align:middle;object-fit:contain;margin:0 1px}
 .message video{max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111}
 .message iframe{width:100%;aspect-ratio:16/9;border:none;border-radius:6px;display:block}
+.gif-audio-btn{position:absolute;bottom:8px;right:8px;width:30px;height:30px;border-radius:50%;border:none;background:rgba(0,0,0,.65);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:12px;z-index:2}
 .chat-input-area{flex-shrink:0;padding:12px 16px;padding-bottom:max(12px,env(safe-area-inset-bottom));background:var(--primary-bg);display:flex;align-items:center;gap:10px;border-top:1px solid var(--border-color);position:relative;z-index:30}
 .chat-input-icons{display:flex;gap:15px;color:var(--text-muted);font-size:18px;cursor:pointer;position:relative}
 .emoji-trigger-btn{background:none;border:none!important;width:auto!important;height:auto!important;border-radius:0!important;color:var(--text-muted);font-size:19px;cursor:pointer;padding:4px 6px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
@@ -399,8 +400,10 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 <div class="attachment-item" onclick="handleAttachmentSelection('Música')"><i class="fa-solid fa-music"></i> Música</div>
 <div class="attachment-item" onclick="handleAttachmentSelection('Vídeo do YouTube')"><i class="fa-brands fa-youtube"></i> Vídeo do YouTube</div>
 <div class="attachment-item" onclick="handleAttachmentSelection('Imagem')"><i class="fa-solid fa-camera"></i> Imagem</div>
+<div class="attachment-item" onclick="handleAttachmentSelection('Arquivos')"><i class="fa-solid fa-file"></i> Arquivos</div>
 </div>
 </div>
+<input type="file" id="nostrFileInput" style="display:none" onchange="handleNostrFileSelected(event)">
 <input type="text" id="messageInput" placeholder="Digite uma mensagem..." autocomplete="off">
 <button type="button" class="emoji-trigger-btn" id="emojiPickerBtn" title="Emojis"><i class="fa-regular fa-face-smile"></i></button>
 <button id="sendBtn" type="button"><i class="fa-solid fa-paper-plane"></i></button>
@@ -576,6 +579,8 @@ function muteAllMessageGifs(){
   document.querySelectorAll('video.message-gif-video').forEach(v=>{
     v.muted = true;
     v.classList.remove('unmuted');
+    const btn = v.parentElement?.querySelector('.gif-audio-btn');
+    if(btn) btn.innerHTML = '<i class="fa-solid fa-volume-xmark"></i>';
   });
   currentlyUnmutedGif = null;
 }
@@ -593,6 +598,39 @@ function attachGifMuteToggle(video){
     if(currentlyUnmutedGif && currentlyUnmutedGif !== video){
       currentlyUnmutedGif.muted = true;
       currentlyUnmutedGif.classList.remove('unmuted');
+      const otherBtn = currentlyUnmutedGif.parentElement?.querySelector('.gif-audio-btn');
+      if(otherBtn) otherBtn.innerHTML = '<i class="fa-solid fa-volume-xmark"></i>';
+    }
+    video.muted = !video.muted;
+    const btn = video.parentElement?.querySelector('.gif-audio-btn');
+    if(video.muted){
+      video.classList.remove('unmuted');
+      currentlyUnmutedGif = null;
+    }else{
+      video.classList.add('unmuted');
+      currentlyUnmutedGif = video;
+      video.play().catch(()=>{});
+    }
+    if(btn) btn.innerHTML = video.muted ? '<i class="fa-solid fa-volume-xmark"></i>' : '<i class="fa-solid fa-volume-high"></i>';
+  });
+}
+
+function bindGifAudioButton(div, video){
+  if(!div || !video) return;
+  const btn = div.querySelector('.gif-audio-btn');
+  if(!btn || btn.dataset.audioBtnBound) return;
+  btn.dataset.audioBtnBound = '1';
+  const syncIcon = ()=>{
+    btn.innerHTML = video.muted ? '<i class="fa-solid fa-volume-xmark"></i>' : '<i class="fa-solid fa-volume-high"></i>';
+  };
+  syncIcon();
+  btn.addEventListener('click', e=>{
+    e.stopPropagation();
+    if(currentlyUnmutedGif && currentlyUnmutedGif !== video){
+      currentlyUnmutedGif.muted = true;
+      currentlyUnmutedGif.classList.remove('unmuted');
+      const otherBtn = currentlyUnmutedGif.parentElement?.querySelector('.gif-audio-btn');
+      if(otherBtn) otherBtn.innerHTML = '<i class="fa-solid fa-volume-xmark"></i>';
     }
     video.muted = !video.muted;
     if(video.muted){
@@ -603,6 +641,7 @@ function attachGifMuteToggle(video){
       currentlyUnmutedGif = video;
       video.play().catch(()=>{});
     }
+    syncIcon();
   });
 }
 
@@ -680,7 +719,7 @@ function nextChatId(){return chatsData.length?Math.max(...chatsData.map(c=>c.id)
 function generateMsgId(){return 'msg_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8)}
 function buildMediaPayload(type,data){return JSON.stringify({lore:1,type,...data})}
 function tryParseMediaPayload(text){try{const o=JSON.parse(text);if(o&&o.lore===1&&o.type)return o}catch{}return null}
-function mediaPreviewText(t){const m=tryParseMediaPayload(t);if(!m)return t;const map={text:m.text||'',gif:'[GIF]',sticker:'[Sticker]',image:'[Imagem]',youtube:'[YouTube]',music:`[Música: ${m.title||''}]`,contact_qr_mutual:'Contato adicionado via QR'};return map[m.type]!==undefined?map[m.type]:t}
+function mediaPreviewText(t){const m=tryParseMediaPayload(t);if(!m)return t;const map={text:m.text||'',gif:'[GIF]',sticker:'[Sticker]',image:'[Imagem]',file:`[Arquivo: ${m.name||'arquivo'}]`,youtube:'[YouTube]',music:`[Música: ${m.title||''}]`,contact_qr_mutual:'Contato adicionado via QR'};return map[m.type]!==undefined?map[m.type]:t}
 
 function extractCustomEmojisForText(text){
   const raw=String(text||'');
@@ -979,7 +1018,30 @@ function renderMessageContent(div,text,isEdited=false){
     }
     return;
   }
-  if(media.type==='gif'||media.type==='sticker'||media.type==='image'){
+  if(media.type==='file'&&media.url){
+    const safeName=escapeAttr(media.name||'arquivo');
+    const safeUrl=escapeAttr(media.url);
+    div.innerHTML=`<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;display:inline-flex;align-items:center;gap:8px"><i class="fa-solid fa-file-arrow-down"></i><span>${safeName}</span></a>`;
+    return;
+  }
+  if(media.type==='gif'){
+    const isVideo = media.mediaFormat==='video' || /\.(mp4|webm|mov)(\?|$)/i.test(media.url||'');
+    if(isVideo){
+      div.style.position='relative';
+      div.innerHTML=`<video class="message-gif-video" src="${escapeAttr(media.url)}" muted loop playsinline autoplay disablePictureInPicture controlsList="nodownload nofullscreen noremoteplayback" style="max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111"></video><button type="button" class="gif-audio-btn" title="Ativar/desativar áudio"><i class="fa-solid fa-volume-xmark"></i></button>`;
+      setTimeout(()=>{
+        const v=div.querySelector('video.message-gif-video');
+        if(v){
+          attachGifMuteToggle(v);
+          bindGifAudioButton(div,v);
+        }
+      },0);
+    }else{
+      div.innerHTML=`<img src="${escapeAttr(media.url)}" alt="GIF" class="message-gif" loading="lazy" decoding="async" onerror="this.outerHTML='[Mídia indisponível]'">`;
+    }
+    return;
+  }
+  if(media.type==='sticker'||media.type==='image'){
     const isVideo = media.mediaFormat==='video' || /\.(mp4|webm|mov)(\?|$)/i.test(media.url||'');
     if(isVideo){
       div.innerHTML=`<video class="message-gif-video" src="${escapeAttr(media.url)}" muted loop playsinline autoplay disablePictureInPicture controlsList="nodownload nofullscreen noremoteplayback" style="max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111"></video>`;
@@ -1194,6 +1256,60 @@ async function buildBlossomAuthHeader(sha256,verb){const sk=getPrivateKeyBytes()
 function extractUploadUrl(data){if(!data)return null;if(typeof data==='string'&&data.startsWith('http'))return data;if(data.url)return data.url;if(data.data?.[0]?.url)return data.data[0].url;if(data.data?.link)return data.data.link;if(Array.isArray(data)&&data[0]?.url)return data[0].url;if(data.nip94_event?.tags){const t=data.nip94_event.tags.find(x=>x[0]==='url');if(t?.[1])return t[1]}if(Array.isArray(data.tags)){const t=data.tags.find(x=>x[0]==='url');if(t?.[1])return t[1]}return null}
 async function uploadToNostrMedia(file){const sha256=await sha256HexOfBlob(file);const nbEndpoints=['https://nostr.build/api/v2/upload/files','https://nostr.build/api/v2/nip96/upload'];for(const endpoint of nbEndpoints){try{const form=new FormData();form.append('fileToUpload',file,file.name||'moment.bin');form.append('file',file,file.name||'moment.bin');const headers={};const auth=await buildNip98AuthHeader(endpoint,'POST',sha256);if(auth)headers['Authorization']=auth;const res=await fetch(endpoint,{method:'POST',body:form,headers});if(res.status!==200&&res.status!==201&&res.status!==202){console.warn('nb',endpoint,res.status);continue}const data=await res.json().catch(()=>null);const url=extractUploadUrl(data);if(url)return url}catch(e){console.warn('nb fail',endpoint,e)}}const blossomServers=['https://blossom.primal.net','https://cdn.satellite.earth','https://blossom.nostr.band','https://nostrmedia.com'];for(const base of blossomServers){try{const uploadUrl=base.replace(/\/$/,'')+'/upload';const auth=await buildBlossomAuthHeader(sha256,'upload');const headers={'Content-Type':file.type||'application/octet-stream'};if(auth)headers['Authorization']=auth;const res=await fetch(uploadUrl,{method:'PUT',body:file,headers});if(!res.ok&&res.status!==202){console.warn('blossom',base,res.status);continue}const data=await res.json().catch(()=>null);const url=extractUploadUrl(data)||(data?.sha256?`${base.replace(/\/$/,'')}/${data.sha256}`:null);if(url)return url;if(data?.sha256)return`${base.replace(/\/$/,'')}/${data.sha256}`}catch(e){console.warn('blossom fail',base,e)}}if(file.type.startsWith('image/')&&file.size<350000){return await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)})}throw new Error('Falha no upload da mídia na rede Nostr')}
 
+/* ===== ARQUIVOS VIA PROTOCOLO NOSTR ===== */
+function openNostrFilePicker(){
+  const chat=chatsData.find(c=>c.id===currentChatId);
+  if(!canMessageChat(chat))return;
+  const inp=document.getElementById('nostrFileInput');
+  if(inp){
+    inp.value='';
+    inp.click();
+  }
+}
+
+async function handleNostrFileSelected(event){
+  const file=event?.target?.files?.[0];
+  if(event?.target)event.target.value='';
+  if(!file)return;
+  const chat=chatsData.find(c=>c.id===currentChatId);
+  if(!canMessageChat(chat))return;
+
+  const prevPlaceholder=messageInput.placeholder;
+  messageInput.placeholder='Enviando arquivo na rede Nostr...';
+  try{
+    const url=await uploadToNostrMedia(file);
+    const payload=buildMediaPayload('file',{
+      url,
+      name:file.name||'arquivo',
+      size:file.size||0,
+      mimeType:file.type||'application/octet-stream'
+    });
+    const safeName=escapeAttr(file.name||'arquivo');
+    const safeUrl=escapeAttr(url);
+    const contentHtml=`<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;display:inline-flex;align-items:center;gap:8px"><i class="fa-solid fa-file-arrow-down"></i><span>${safeName}</span></a>`;
+    const msgObj={msgId:generateMsgId(),sender:'sent',isHtml:true,content:contentHtml,text:payload};
+    chat.messages.push(msgObj);
+    chat.lastMsg=`Você: [Arquivo: ${file.name||'arquivo'}]`;
+    saveChatsLocal();
+
+    const div=document.createElement('div');
+    div.className='message sent';
+    div.innerHTML=contentHtml;
+    const idx=chat.messages.length-1;
+    div.addEventListener('click',e=>{e.stopPropagation();selectMessageAtIndex(idx,div)});
+    div.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();selectMessageAtIndex(idx,div)});
+    messagesContainer.appendChild(div);
+    messagesContainer.scrollTop=messagesContainer.scrollHeight;
+    renderChatList();
+    await sendNostrDm(chat,payload);
+  }catch(err){
+    console.error('handleNostrFileSelected',err);
+    alert('Não foi possível enviar o arquivo pelo protocolo Nostr: '+(err?.message||'erro'));
+  }finally{
+    messageInput.placeholder=prevPlaceholder;
+  }
+}
+
 /* ===== MOMENTOS ===== */
 function openMomentosIframe(query){
   const modal=document.getElementById('momentosIframeModal');
@@ -1373,7 +1489,7 @@ window.addEventListener('click',()=>{dropdownMenu.classList.remove('show');attac
 function togglePinChat(){const chat=chatsData.find(c=>c.id===currentChatId);if(!chat)return;chat.pinned=!chat.pinned;saveChatsLocal();selectChat(currentChatId)}
 function toggleBlockChat(){const chat=chatsData.find(c=>c.id===currentChatId);if(!chat)return;if(chat.type==='bloqueados'||chat.status==='blocked'){chat.type='contatos';chat.status='accepted';currentTab='contatos'}else{chat.type='bloqueados';chat.status='blocked';currentTab='bloqueados'}saveChatsLocal();switchTab(currentTab);selectChat(currentChatId)}
 function deleteChat(){if(currentChatId==null)return;muteAllMessageGifs();closeDeviceEmojiPicker();clearMessageSelection();cancelEditingMessage();if(activeChatAudio){activeChatAudio.pause();activeChatAudio=null}chatsData=chatsData.filter(c=>c.id!==currentChatId);saveChatsLocal();currentChatId=null;appContainer.classList.remove('mobile-show-chat','desktop-has-chat');setInputLocked(false);activeName.textContent='Bem-vindo';activeAvatar.innerHTML='<i class="fa-solid fa-user"></i>';messagesContainer.style.justifyContent='center';messagesContainer.style.alignItems='center';messagesContainer.innerHTML='<div style="text-align:center;color:var(--text-muted);font-size:15px">Selecione um contato para conversar</div>';renderChatList()}
-function handleAttachmentSelection(type){attachmentMenu.classList.remove('show');const chat=chatsData.find(c=>c.id===currentChatId);if(!canMessageChat(chat))return;if(type==='GIF')openIgMediaModal('gif');else if(type==='Sticky')openIgMediaModal('sticker');else if(type==='Imagem'||type==='Vídeo do YouTube'){activeAttachmentType=type;document.getElementById('urlModalTitle').textContent=type==='Imagem'?'URL da Imagem':'URL do YouTube';document.getElementById('urlInput').value='';document.getElementById('urlModal').classList.add('show')}else if(type==='Música')openMusicModal()}
+function handleAttachmentSelection(type){attachmentMenu.classList.remove('show');const chat=chatsData.find(c=>c.id===currentChatId);if(!canMessageChat(chat))return;if(type==='Arquivos'){openNostrFilePicker();return}if(type==='GIF')openIgMediaModal('gif');else if(type==='Sticky')openIgMediaModal('sticker');else if(type==='Imagem'||type==='Vídeo do YouTube'){activeAttachmentType=type;document.getElementById('urlModalTitle').textContent=type==='Imagem'?'URL da Imagem':'URL do YouTube';document.getElementById('urlInput').value='';document.getElementById('urlModal').classList.add('show')}else if(type==='Música')openMusicModal()}
 function goToCreateGifSticker(){closeIgMediaModal();const q=igCurrentType==='sticker'?'?type=sticker':'?type=gif';window.location.href=GIF_STICKER_CREATE_PAGE+q}
 function openIgMediaModal(type){igCurrentType=type==='sticker'?'sticker':'gif';document.getElementById('igMediaModal').classList.add('show');document.getElementById('igSearchInput').value='';document.getElementById('igModalTitle').textContent=igCurrentType==='sticker'?'Selecionar Sticker':'Selecionar GIF';document.getElementById('tabGifBtn').classList.toggle('active',igCurrentType==='gif');document.getElementById('tabStickerBtn').classList.toggle('active',igCurrentType==='sticker');loadNetworkMedia(igCurrentType,'')}
 function closeIgMediaModal(){muteAllMessageGifs();document.getElementById('igMediaModal').classList.remove('show')}
@@ -1489,6 +1605,9 @@ function sendIgMediaMessage(url, type, mediaFormat = null, forceMute = true) {
 
   let contentHtml;
   if (isVideo) {
+    const audioBtnHtml = mediaType === 'gif'
+      ? `<button type="button" class="gif-audio-btn" title="Ativar/desativar áudio"><i class="fa-solid fa-volume-xmark"></i></button>`
+      : '';
     contentHtml = `
       <video class="message-gif-video"
              src="${escapeAttr(url)}"
@@ -1496,7 +1615,7 @@ function sendIgMediaMessage(url, type, mediaFormat = null, forceMute = true) {
              disablePictureInPicture
              controlsList="nodownload nofullscreen noremoteplayback"
              style="max-width:100%;max-height:260px;border-radius:10px;display:block;background:#111">
-      </video>`;
+      </video>${audioBtnHtml}`;
   } else {
     contentHtml = `<img src="${escapeAttr(url)}" alt="${mediaType === 'gif' ? 'GIF' : 'Sticker'}" class="${mediaType === 'gif' ? 'message-gif' : 'message-sticker'}" loading="lazy" decoding="async">`;
   }
@@ -1508,6 +1627,7 @@ function sendIgMediaMessage(url, type, mediaFormat = null, forceMute = true) {
 
   const div = document.createElement('div');
   div.className = 'message sent';
+  if (isVideo && mediaType === 'gif') div.style.position = 'relative';
   div.innerHTML = contentHtml;
   const idx=chat.messages.length-1;
   div.addEventListener('click',e=>{e.stopPropagation();selectMessageAtIndex(idx,div)});
@@ -1516,7 +1636,10 @@ function sendIgMediaMessage(url, type, mediaFormat = null, forceMute = true) {
 
   if (isVideo) {
     const vid = div.querySelector('video.message-gif-video');
-    if (vid) attachGifMuteToggle(vid);
+    if (vid) {
+      attachGifMuteToggle(vid);
+      if (mediaType === 'gif') bindGifAudioButton(div, vid);
+    }
   }
 
   closeIgMediaModal();
