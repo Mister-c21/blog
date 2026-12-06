@@ -89,6 +89,40 @@
 .fb-post-follow-btn:hover{background:#f5f3ff}
 .fb-post-follow-btn.following:hover{background:#e4e6eb}
 
+/* Dropdown vinculado à opção Para você */
+#paraVoceWrapper{position:relative;display:inline-flex;align-items:center;flex-shrink:0}
+#paraVoceDropdownMenu{
+  display:none;
+  position:fixed;
+  min-width:176px;
+  background:#fff;
+  border:1px solid #e5e7eb;
+  border-radius:12px;
+  box-shadow:0 10px 25px rgba(0,0,0,.12);
+  padding:6px;
+  z-index:60;
+}
+#paraVoceDropdownMenu.open{display:block}
+.para-voce-dropdown-item{
+  width:100%;
+  text-align:left;
+  padding:8px 12px;
+  border:none;
+  background:transparent;
+  border-radius:8px;
+  font-size:13px;
+  font-weight:500;
+  color:#374151;
+  cursor:pointer;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  transition:background .15s,color .15s;
+}
+.para-voce-dropdown-item:hover{background:#f3f4f6;color:#111827}
+.para-voce-dropdown-item.active{background:#f5f3ff;color:#7c3aed;font-weight:700}
+
 #section-pesquisar,
 #section-perfil {
   width: 100%;
@@ -224,13 +258,23 @@
 
 <section id="section-feed" class="content-section space-y-4">
 <div id="toptabbars" class="flex items-center justify-start sm:justify-center gap-3 sm:gap-4 md:gap-6 px-2 py-2 border-b border-gray-100 mb-2 sticky top-0 bg-gray-50/80 backdrop-blur-md z-30 overflow-x-auto no-scrollbar">
-<button onclick="switchFeedTab('para-voce')" id="tab-para-voce" class="relative pb-1 text-xs sm:text-sm md:text-base font-bold text-secondary transition-all whitespace-nowrap shrink-0">Para você<span id="indicator-para-voce" class="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-secondary rounded-full"></span></button>
+<div id="paraVoceWrapper" onmouseenter="handleParaVoceMouseEnter()" onmouseleave="handleParaVoceMouseLeave()">
+  <button type="button" onclick="handleParaVoceClick(event)" id="tab-para-voce" class="relative pb-1 text-xs sm:text-sm md:text-base font-bold text-secondary transition-all whitespace-nowrap shrink-0 inline-flex items-center gap-1"><span id="label-para-voce">Para você</span><i id="chevron-para-voce" class="fa-solid fa-chevron-down text-[9px] sm:text-[10px] opacity-75"></i><span id="indicator-para-voce" class="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-secondary rounded-full"></span></button>
+</div>
 <a href="./criar/criar.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Criar</a>
 <a href="./Social/Midia/videos.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Mídia</a>
 <a href="./Edu.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Educação</a>
 <a href="./Games.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Games</a>
 <a href="./Social/Mais/Index.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Mais</a>
 </div>
+
+<div id="paraVoceDropdownMenu" role="menu" onmouseenter="handleParaVoceMouseEnter()" onmouseleave="handleParaVoceMouseLeave()">
+  <button type="button" data-subfeed="para-voce" onclick="selectParaVoceSubfeed('para-voce', event)" class="para-voce-dropdown-item active"><span>Para Você</span><i class="fa-solid fa-check text-xs"></i></button>
+  <button type="button" data-subfeed="seguindo" onclick="selectParaVoceSubfeed('seguindo', event)" class="para-voce-dropdown-item"><span>Seguindo</span></button>
+  <button type="button" data-subfeed="amigis" onclick="selectParaVoceSubfeed('amigis', event)" class="para-voce-dropdown-item"><span>Amigis</span></button>
+  <button type="button" data-subfeed="meus-post" onclick="selectParaVoceSubfeed('meus-post', event)" class="para-voce-dropdown-item"><span>Meus post</span></button>
+</div>
+
 <div class="flex items-center justify-between px-1 mb-3 gap-3 flex-wrap">
 <label class="flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none">
 <input type="checkbox" id="safeModeToggle" checked onchange="toggleSafeMode()" class="w-3.5 h-3.5 rounded accent-secondary">
@@ -626,6 +670,135 @@ const PARTNER_EVERY = 5;
 let partnerCampaigns = [], partnerCursor = 0;
 const LEVEL_ORDER = { diamante: 4, ouro: 3, plata: 2, bronze: 1 };
 
+/* Dropdown vinculado à opção "Para você" */
+let paraVoceActive = true;
+let paraVoceSubfeed = 'para-voce';
+let paraVoceDropdownOpen = false;
+let paraVoceHoverTimer = null;
+
+const PARA_VOCE_LABELS = {
+  'para-voce': 'Para Você',
+  'seguindo': 'Seguindo',
+  'amigis': 'Amigis',
+  'meus-post': 'Meus post'
+};
+
+function isDesktopViewport() {
+  return window.innerWidth >= 768;
+}
+
+function positionParaVoceDropdown() {
+  const btn = document.getElementById('tab-para-voce');
+  const menu = document.getElementById('paraVoceDropdownMenu');
+  if (!btn || !menu) return;
+  const rect = btn.getBoundingClientRect();
+  const menuWidth = Math.max(176, menu.offsetWidth || 176);
+  const left = Math.min(
+    Math.max(12, rect.left),
+    window.innerWidth - menuWidth - 12
+  );
+  menu.style.top = `${Math.round(rect.bottom + 6)}px`;
+  menu.style.left = `${Math.round(left)}px`;
+}
+
+function updateParaVoceDropdownUI() {
+  const labelEl = document.getElementById('label-para-voce');
+  if (labelEl) {
+    labelEl.textContent = PARA_VOCE_LABELS[paraVoceSubfeed] || 'Para Você';
+  }
+  document.querySelectorAll('#paraVoceDropdownMenu .para-voce-dropdown-item').forEach(item => {
+    const sf = item.getAttribute('data-subfeed');
+    const active = sf === paraVoceSubfeed;
+    item.classList.toggle('active', active);
+    let check = item.querySelector('.fa-check');
+    if (active && !check) {
+      check = document.createElement('i');
+      check.className = 'fa-solid fa-check text-xs';
+      item.appendChild(check);
+    } else if (!active && check) {
+      check.remove();
+    }
+  });
+}
+
+window.openParaVoceDropdown = function() {
+  if (!paraVoceActive) return;
+  const menu = document.getElementById('paraVoceDropdownMenu');
+  if (!menu) return;
+  updateParaVoceDropdownUI();
+  menu.classList.add('open');
+  positionParaVoceDropdown();
+  paraVoceDropdownOpen = true;
+};
+
+window.closeParaVoceDropdown = function() {
+  const menu = document.getElementById('paraVoceDropdownMenu');
+  if (menu) menu.classList.remove('open');
+  paraVoceDropdownOpen = false;
+};
+
+window.setParaVoceTabActiveState = function(active) {
+  paraVoceActive = !!active;
+  const btn = document.getElementById('tab-para-voce');
+  const indicator = document.getElementById('indicator-para-voce');
+  if (btn) {
+    btn.classList.toggle('font-bold', paraVoceActive);
+    btn.classList.toggle('text-secondary', paraVoceActive);
+    btn.classList.toggle('font-semibold', !paraVoceActive);
+    btn.classList.toggle('text-gray-400', !paraVoceActive);
+    btn.classList.toggle('hover:text-gray-700', !paraVoceActive);
+  }
+  if (indicator) {
+    indicator.classList.toggle('hidden', !paraVoceActive);
+  }
+  if (!paraVoceActive) {
+    if (paraVoceHoverTimer) { clearTimeout(paraVoceHoverTimer); paraVoceHoverTimer = null; }
+    closeParaVoceDropdown();
+  }
+};
+
+window.handleParaVoceMouseEnter = function() {
+  if (!isDesktopViewport() || !paraVoceActive) return;
+  if (paraVoceHoverTimer) { clearTimeout(paraVoceHoverTimer); paraVoceHoverTimer = null; }
+  openParaVoceDropdown();
+};
+
+window.handleParaVoceMouseLeave = function() {
+  if (!isDesktopViewport()) return;
+  if (paraVoceHoverTimer) clearTimeout(paraVoceHoverTimer);
+  paraVoceHoverTimer = setTimeout(() => {
+    closeParaVoceDropdown();
+  }, 120);
+};
+
+window.handleParaVoceClick = function(event) {
+  if (event) event.stopPropagation();
+  document.getElementById('feed-para-voce')?.classList.remove('hidden');
+  if (!paraVoceActive) {
+    setParaVoceTabActiveState(true);
+    closeParaVoceDropdown();
+    renderFeeds();
+    return;
+  }
+  if (!isDesktopViewport()) {
+    if (paraVoceDropdownOpen) {
+      closeParaVoceDropdown();
+    } else {
+      openParaVoceDropdown();
+    }
+  }
+};
+
+window.selectParaVoceSubfeed = function(subfeed, event) {
+  if (event) { event.stopPropagation(); event.preventDefault(); }
+  if (!paraVoceActive) return;
+  paraVoceSubfeed = ['para-voce', 'seguindo', 'amigis', 'meus-post'].includes(subfeed) ? subfeed : 'para-voce';
+  updateParaVoceDropdownUI();
+  closeParaVoceDropdown();
+  document.getElementById('feed-para-voce')?.classList.remove('hidden');
+  renderFeeds();
+};
+
 /* GIFs / Stickers (mesma fonte do chat) */
 const CUSTOM_MEDIA_KIND = 30078;
 let igCurrentType = 'gif';
@@ -982,7 +1155,15 @@ window.addEventListener('DOMContentLoaded', () => {
       if (icon) { icon.classList.toggle('fa-eye', !isPass); icon.classList.toggle('fa-eye-slash', isPass); }
     });
   }
-  document.addEventListener('click', () => { closeAllPostMenus(); });
+  document.addEventListener('click', (e) => {
+    closeAllPostMenus();
+    if (!e.target.closest('#paraVoceWrapper') && !e.target.closest('#paraVoceDropdownMenu')) {
+      closeParaVoceDropdown();
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (paraVoceDropdownOpen) positionParaVoceDropdown();
+  });
   const igSearch = document.getElementById('igSearchInput');
   if (igSearch) {
     igSearch.addEventListener('input', (e) => {
@@ -992,6 +1173,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   let lastScrollY = window.scrollY;
   window.addEventListener('scroll', () => {
+    if (paraVoceDropdownOpen) positionParaVoceDropdown();
     const currentScrollY = window.scrollY;
     const scrollableHeight = document.documentElement.scrollHeight - window.innerHeight;
     const bottomNavbar = document.getElementById('bottomNavbar');
@@ -2287,6 +2469,17 @@ function renderFeeds() {
 function _renderFeedsInternal() {
   const feed = document.getElementById('feed-para-voce');
   let eventsToRender = [...cachedEvents].filter(ev => !dismissCreators.has(ev.pubkey));
+
+  if (paraVoceSubfeed === 'seguindo') {
+    eventsToRender = eventsToRender.filter(ev => followingList.has(ev.pubkey));
+  } else if (paraVoceSubfeed === 'amigis') {
+    eventsToRender = eventsToRender.filter(ev => followingList.has(ev.pubkey) || prioritizeCreators.has(ev.pubkey));
+  } else if (paraVoceSubfeed === 'meus-post') {
+    eventsToRender = currentUserData.pubkey
+      ? eventsToRender.filter(ev => ev.pubkey === currentUserData.pubkey)
+      : [];
+  }
+
   eventsToRender.sort((a, b) => {
     const aPrio = prioritizeCreators.has(a.pubkey) ? 1 : 0, bPrio = prioritizeCreators.has(b.pubkey) ? 1 : 0;
     if (bPrio !== aPrio) return bPrio - aPrio;
@@ -2318,7 +2511,14 @@ function _renderFeedsInternal() {
     postCount += 1;
     if (postCount % PARTNER_EVERY === 0 && partnerCampaigns.length) html += buildPartnerSlotHtml(nextPartnerCampaign());
   });
-  feed.innerHTML = html || `<div class="p-6 text-center text-xs text-gray-500">Nenhum post encontrado.</div>`;
+  const emptyMsg = paraVoceSubfeed === 'meus-post' && !currentUserData.pubkey
+    ? 'Faça login para ver seus posts.'
+    : (paraVoceSubfeed === 'seguindo'
+      ? 'Nenhum post das pessoas que você segue.'
+      : (paraVoceSubfeed === 'amigis'
+        ? 'Nenhum post de amigis encontrado.'
+        : 'Nenhum post encontrado.'));
+  feed.innerHTML = html || `<div class="p-6 text-center text-xs text-gray-500">${emptyMsg}</div>`;
   bindPartnerSlotClicks(feed);
   if (safeMode) setTimeout(() => scanAndClassifyImages(), 500);
 }
@@ -2338,6 +2538,7 @@ function applyUserDataToInterface() {
 window.switchSection = function(sectionId) {
   document.querySelectorAll('.content-section').forEach(s => s.classList.add('hidden'));
   document.getElementById('section-' + sectionId)?.classList.remove('hidden');
+  setParaVoceTabActiveState(sectionId === 'feed');
 
   const postSection = document.getElementById('section-postar');
   const isDesktop = window.innerWidth >= 768;
@@ -2348,6 +2549,7 @@ window.switchSection = function(sectionId) {
       postSection?.classList.add('md-desktop-show');
       if (sectionId === 'postar') {
         document.getElementById('section-feed')?.classList.remove('hidden');
+        setParaVoceTabActiveState(true);
         sectionId = 'feed';
       }
     } else {
@@ -2372,7 +2574,10 @@ window.switchSection = function(sectionId) {
     if (span) { span.classList.add('font-semibold'); span.classList.remove('font-medium'); }
   }
 };
-window.switchFeedTab = function() { document.getElementById('feed-para-voce')?.classList.remove('hidden'); };
+window.switchFeedTab = function() {
+  document.getElementById('feed-para-voce')?.classList.remove('hidden');
+  setParaVoceTabActiveState(true);
+};
 function openAuthModal() {
   const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
   if (modal && content) { modal.classList.remove('pointer-events-none', 'opacity-0'); modal.classList.add('opacity-100'); content.classList.remove('translate-y-full'); }
