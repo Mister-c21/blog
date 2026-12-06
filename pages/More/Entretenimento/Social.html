@@ -89,6 +89,62 @@
 .fb-post-follow-btn:hover{background:#f5f3ff}
 .fb-post-follow-btn.following:hover{background:#e4e6eb}
 
+/* Barra de busca arredondada abaixo de toptabbars */
+.feed-glow-search-wrap{position:relative;display:flex;align-items:center;width:100%}
+.feed-glow-search-input{
+  width:100%;
+  padding:10px 42px 10px 38px;
+  border-radius:9999px;
+  background:#ffffff;
+  border:1px solid #e5e7eb;
+  font-size:13px;
+  color:#1f2937;
+  outline:none;
+  box-shadow:0 1px 3px rgba(0,0,0,.04);
+  transition:border-color .22s ease,box-shadow .22s ease,background-color .22s ease;
+}
+.feed-glow-search-input::placeholder{color:#9ca3af}
+.feed-glow-search-input:hover{
+  border-color:rgba(124,58,237,.45);
+  box-shadow:0 0 0 3px rgba(124,58,237,.08),0 4px 14px rgba(124,58,237,.12);
+}
+.feed-glow-search-input:focus{
+  border-color:#7c3aed;
+  background:#ffffff;
+  box-shadow:0 0 0 4px rgba(124,58,237,.16),0 0 22px rgba(124,58,237,.28);
+}
+.feed-glow-search-icon{
+  position:absolute;
+  left:14px;
+  color:#9ca3af;
+  font-size:13px;
+  pointer-events:none;
+  transition:color .2s ease;
+}
+.feed-glow-search-wrap:hover .feed-glow-search-icon,
+.feed-glow-search-input:focus + .feed-glow-search-icon,
+.feed-glow-search-wrap:focus-within .feed-glow-search-icon{color:#7c3aed}
+.feed-glow-search-btn{
+  position:absolute;
+  right:6px;
+  width:30px;
+  height:30px;
+  border-radius:9999px;
+  border:none;
+  background:transparent;
+  color:#7c3aed;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  transition:background-color .2s ease,box-shadow .2s ease,transform .15s ease;
+}
+.feed-glow-search-btn:hover{
+  background:rgba(124,58,237,.12);
+  box-shadow:0 0 12px rgba(124,58,237,.25);
+}
+.feed-glow-search-btn:active{transform:scale(.94)}
+
 /* Dropdown vinculado à opção Para você */
 #paraVoceWrapper{position:relative;display:inline-flex;align-items:center;flex-shrink:0}
 #paraVoceDropdownMenu{
@@ -266,6 +322,14 @@
 <a href="./Edu.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Educação</a>
 <a href="./Games.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Games</a>
 <a href="./Social/Mais/Index.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Mais</a>
+</div>
+
+<div class="px-1">
+<div class="feed-glow-search-wrap">
+<input type="text" id="feedSearchInput" placeholder="Buscar no feed ou #hashtag..." class="feed-glow-search-input" oninput="renderFeeds()" onkeydown="if(event.key==='Enter'){event.preventDefault();renderFeeds();}">
+<i class="fa-solid fa-magnifying-glass feed-glow-search-icon"></i>
+<button type="button" onclick="clearFeedSearch()" id="feedSearchClearBtn" class="feed-glow-search-btn hidden" title="Limpar busca"><i class="fa-solid fa-xmark text-xs"></i></button>
+</div>
 </div>
 
 <div id="paraVoceDropdownMenu" role="menu" onmouseenter="handleParaVoceMouseEnter()" onmouseleave="handleParaVoceMouseLeave()">
@@ -681,6 +745,15 @@ const PARA_VOCE_LABELS = {
   'seguindo': 'Seguindo',
   'amigos': 'Amigos',
   'meus-post': 'Meus post'
+};
+
+window.clearFeedSearch = function() {
+  const input = document.getElementById('feedSearchInput');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  renderFeeds();
 };
 
 function isDesktopViewport() {
@@ -2468,6 +2541,13 @@ function renderFeeds() {
 }
 function _renderFeedsInternal() {
   const feed = document.getElementById('feed-para-voce');
+  const searchInput = document.getElementById('feedSearchInput');
+  const clearBtn = document.getElementById('feedSearchClearBtn');
+  const rawQuery = (searchInput?.value || '').trim();
+  const qLower = rawQuery.toLowerCase();
+  const qTag = normalizeHashtagQuery(rawQuery);
+  if (clearBtn) clearBtn.classList.toggle('hidden', !rawQuery);
+
   let eventsToRender = [...cachedEvents].filter(ev => !dismissCreators.has(ev.pubkey));
 
   if (paraVoceSubfeed === 'seguindo') {
@@ -2507,17 +2587,30 @@ function _renderFeedsInternal() {
       const contentLower = (ev.content || '').toLowerCase();
       if (!tags.some(t => allowed.includes(t)) && !allowed.some(t => contentLower.includes(t))) return;
     }
+    if (qLower) {
+      const authorName = (p.name || '').toLowerCase();
+      const contentLower = (ev.content || '').toLowerCase();
+      const eventTags = [
+        ...(ev.tags || []).filter(t => t[0] === 't').map(t => String(t[1]).toLowerCase()),
+        ...extractHashtags(ev.content || '')
+      ];
+      const matchesText = contentLower.includes(qLower) || authorName.includes(qLower.replace(/^@/, ''));
+      const matchesTag = qTag && eventTags.some(t => t.includes(qTag));
+      if (!matchesText && !matchesTag) return;
+    }
     html += buildFbPostHtml(ev, p);
     postCount += 1;
     if (postCount % PARTNER_EVERY === 0 && partnerCampaigns.length) html += buildPartnerSlotHtml(nextPartnerCampaign());
   });
-  const emptyMsg = paraVoceSubfeed === 'meus-post' && !currentUserData.pubkey
-    ? 'Faça login para ver seus posts.'
-    : (paraVoceSubfeed === 'seguindo'
-      ? 'Nenhum post das pessoas que você segue.'
-      : (paraVoceSubfeed === 'amigos'
-        ? 'Nenhum post de amigos encontrado.'
-        : 'Nenhum post encontrado.'));
+  const emptyMsg = rawQuery
+    ? `Nenhum post encontrado para "${rawQuery}".`
+    : (paraVoceSubfeed === 'meus-post' && !currentUserData.pubkey
+      ? 'Faça login para ver seus posts.'
+      : (paraVoceSubfeed === 'seguindo'
+        ? 'Nenhum post das pessoas que você segue.'
+        : (paraVoceSubfeed === 'amigos'
+          ? 'Nenhum post de amigos encontrado.'
+          : 'Nenhum post encontrado.')));
   feed.innerHTML = html || `<div class="p-6 text-center text-xs text-gray-500">${emptyMsg}</div>`;
   bindPartnerSlotClicks(feed);
   if (safeMode) setTimeout(() => scanAndClassifyImages(), 500);
