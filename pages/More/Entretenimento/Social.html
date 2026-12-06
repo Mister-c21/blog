@@ -100,6 +100,37 @@
 .fb-post-follow-btn:hover{background:#f5f3ff}
 .fb-post-follow-btn.following:hover{background:#e4e6eb}
 
+/* Toggle Normal / Post Especial no formulário de postagem */
+.post-type-toggle{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  background:#f3f4f6;
+  padding:4px;
+  border-radius:12px;
+  border:1px solid #e5e7eb;
+  gap:4px;
+}
+.post-type-toggle-btn{
+  padding:8px 10px;
+  border-radius:9px;
+  border:none;
+  background:transparent;
+  color:#4b5563;
+  font-size:12px;
+  font-weight:600;
+  cursor:pointer;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  transition:background-color .18s ease,color .18s ease,box-shadow .18s ease;
+}
+.post-type-toggle-btn.active{
+  background:#7c3aed;
+  color:#ffffff;
+  box-shadow:0 2px 8px rgba(124,58,237,.22);
+}
+
 /* Barra de busca arredondada abaixo de toptabbars */
 .feed-glow-search-wrap{position:relative;display:flex;align-items:center;width:100%}
 .feed-glow-search-input{
@@ -282,7 +313,6 @@
 <div id="paraVoceWrapper" onmouseenter="handleParaVoceMouseEnter()" onmouseleave="handleParaVoceMouseLeave()">
   <button type="button" onclick="handleParaVoceClick(event)" id="tab-para-voce" class="relative pb-1 text-xs sm:text-sm md:text-base font-bold text-secondary transition-all whitespace-nowrap shrink-0 inline-flex items-center gap-1"><span id="label-para-voce">Para você</span><i id="chevron-para-voce" class="fa-solid fa-chevron-down text-[9px] sm:text-[10px] opacity-75"></i><span id="indicator-para-voce" class="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-secondary rounded-full"></span></button>
 </div>
-<a href="./criar/criar.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Criar</a>
 <a href="./Social/Midia/videos.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Mídia</a>
 <a href="./Edu.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Educação</a>
 <a href="./Games.html" class="relative pb-1 text-xs sm:text-sm md:text-base font-semibold text-gray-400 hover:text-gray-700 transition-all whitespace-nowrap shrink-0">Games</a>
@@ -361,6 +391,13 @@
 <div class="p-4 flex items-center gap-3 border-b border-gray-100">
 <div id="postAuthorAvatar" class="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center text-secondary font-bold overflow-hidden relative"><i class="fa-solid fa-user post-avatar-icon"></i><img class="w-full h-full object-cover hidden absolute inset-0 post-avatar-img" alt="Avatar"></div>
 <div><h3 id="postAuthorName" class="font-semibold text-sm text-gray-900">Seu Perfil Nostr</h3></div>
+</div>
+<div class="p-4 space-y-2 border-b border-gray-100">
+<label class="block text-xs font-semibold text-gray-700">Tipo de postagem</label>
+<div id="postModeToggle" class="post-type-toggle" role="group" aria-label="Tipo de postagem">
+<button type="button" id="togglePostNormal" onclick="setPostCreationMode('normal')" class="post-type-toggle-btn active">Normal</button>
+<button type="button" id="togglePostEspecial" onclick="setPostCreationMode('especial')" class="post-type-toggle-btn">Post especial</button>
+</div>
 </div>
 <div class="p-4 space-y-2">
 <label class="block text-xs font-semibold text-gray-700">Visibilidade da postagem</label>
@@ -610,6 +647,7 @@ let prioritizeCreators = new Set(), dismissCreators = new Set();
 let cachedEvents = [], oldestTimestamp = Math.floor(Date.now() / 1000), isLoadingMore = false;
 let selectedFileUrl = null, selectedFileType = null, postMediaUploading = false;
 let selectedVisibilityTag = 'publico';
+let postCreationMode = 'normal';
 
 /* Reações com emojis (sem comentários, likes, GIFs ou stickers) */
 const REACTION_EMOJIS = ['😂', '❤️', '🔥', '😮', '😢', '👏'];
@@ -651,6 +689,14 @@ let qrLoginEphemeralSk = null, qrLoginEphemeralPk = null, qrLoginChallenge = nul
 const PARTNER_EVERY = 5;
 let partnerCampaigns = [], partnerCursor = 0;
 const LEVEL_ORDER = { diamante: 4, ouro: 3, plata: 2, bronze: 1 };
+
+window.setPostCreationMode = function(mode) {
+  postCreationMode = mode === 'especial' ? 'especial' : 'normal';
+  const normalBtn = document.getElementById('togglePostNormal');
+  const especialBtn = document.getElementById('togglePostEspecial');
+  if (normalBtn) normalBtn.classList.toggle('active', postCreationMode === 'normal');
+  if (especialBtn) especialBtn.classList.toggle('active', postCreationMode === 'especial');
+};
 
 const VISIBILITY_TAGS = {
   'publico': 'Público',
@@ -2307,13 +2353,15 @@ window.publishNostrNote = async function() {
   if (!finalEmbedUrl) { alert('Insira o link de um vídeo do YouTube.'); return; }
 
   const visTag = VISIBILITY_TAGS[selectedVisibilityTag] ? selectedVisibilityTag : 'publico';
-  const tags = [['t', PAGE_ORIGIN_TAG], ['t', visTag], ['embed', finalEmbedUrl], ['url', finalEmbedUrl], ['client', 'LorePlay']];
+  const modeTag = postCreationMode === 'especial' ? 'post-especial' : 'post-normal';
+  const tags = [['t', PAGE_ORIGIN_TAG], ['t', visTag], ['t', modeTag], ['embed', finalEmbedUrl], ['url', finalEmbedUrl], ['client', 'LorePlay']];
   try {
     const signedEvent = NostrTools.finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: finalEmbedUrl }, currentUserData.privateKey);
     await Promise.any(pool.publish(RELAYS, signedEvent));
     alert('Publicado!');
     removeSelectedFile();
     selectPostVisibilityTag('publico');
+    setPostCreationMode('normal');
     switchSection('feed'); await fetchNostrFeed();
   } catch { alert('Erro ao publicar.'); }
 };
