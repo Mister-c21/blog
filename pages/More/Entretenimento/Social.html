@@ -381,9 +381,13 @@
 <div id="postAuthorAvatar" class="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center text-secondary font-bold overflow-hidden relative"><i class="fa-solid fa-user post-avatar-icon"></i><img class="w-full h-full object-cover hidden absolute inset-0 post-avatar-img" alt="Avatar"></div>
 <div><h3 id="postAuthorName" class="font-semibold text-sm text-gray-900">Seu Perfil Nostr</h3></div>
 </div>
-<div class="p-4 space-y-4">
-<textarea id="postTextArea" rows="4" maxlength="4000" oninput="updateCharCount()" placeholder="No que você está pensando? Use #hashtags" class="w-full focus:outline-none text-base resize-none placeholder-gray-400"></textarea>
-<div class="flex justify-end"><span id="charCounter" class="text-xs text-gray-400 font-mono">0 / 4000</span></div>
+<div class="p-4 space-y-2">
+<label class="block text-xs font-semibold text-gray-700">Visibilidade da postagem</label>
+<div id="postVisibilityTags" class="flex flex-wrap gap-2">
+<button type="button" data-vis-tag="publico" onclick="selectPostVisibilityTag('publico')" class="px-3 py-1.5 rounded-full text-xs font-semibold border border-secondary bg-secondary text-white transition">Público</button>
+<button type="button" data-vis-tag="amigos" onclick="selectPostVisibilityTag('amigos')" class="px-3 py-1.5 rounded-full text-xs font-semibold border border-gray-200 bg-gray-50 text-gray-700 hover:border-secondary transition">Amigos</button>
+<button type="button" data-vis-tag="so-seguidores" onclick="selectPostVisibilityTag('so-seguidores')" class="px-3 py-1.5 rounded-full text-xs font-semibold border border-gray-200 bg-gray-50 text-gray-700 hover:border-secondary transition">Só seguidores</button>
+</div>
 </div>
 <div id="filePreviewContainer" class="hidden px-4 pb-3">
 <div class="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-900">
@@ -662,6 +666,7 @@ const CREATOR_PREFS_D_TAG = 'loreplay-creator-prefs';
 let prioritizeCreators = new Set(), dismissCreators = new Set();
 let cachedEvents = [], oldestTimestamp = Math.floor(Date.now() / 1000), isLoadingMore = false;
 let selectedFileUrl = null, selectedFileType = null, postMediaUploading = false;
+let selectedVisibilityTag = 'publico';
 let activeCommentPostId = null, activeCommentAuthorPubkey = null;
 let userLikesMap = new Map(), postLikesCache = new Map(), postCommentsCache = new Map();
 let safeMode = localStorage.getItem('safeMode') !== 'false';
@@ -699,6 +704,31 @@ let qrLoginEphemeralSk = null, qrLoginEphemeralPk = null, qrLoginChallenge = nul
 const PARTNER_EVERY = 5;
 let partnerCampaigns = [], partnerCursor = 0;
 const LEVEL_ORDER = { diamante: 4, ouro: 3, plata: 2, bronze: 1 };
+
+const VISIBILITY_TAGS = {
+  'publico': 'Público',
+  'amigos': 'Amigos',
+  'so-seguidores': 'Só seguidores'
+};
+
+window.selectPostVisibilityTag = function(tag) {
+  if (!VISIBILITY_TAGS[tag]) return;
+  selectedVisibilityTag = tag;
+  document.querySelectorAll('#postVisibilityTags [data-vis-tag]').forEach(btn => {
+    const active = btn.getAttribute('data-vis-tag') === tag;
+    btn.className = active
+      ? 'px-3 py-1.5 rounded-full text-xs font-semibold border border-secondary bg-secondary text-white transition'
+      : 'px-3 py-1.5 rounded-full text-xs font-semibold border border-gray-200 bg-gray-50 text-gray-700 hover:border-secondary transition';
+  });
+};
+
+function getEventVisibilityTag(ev) {
+  if (!ev || !Array.isArray(ev.tags)) return '';
+  for (const t of ev.tags) {
+    if (t[0] === 't' && VISIBILITY_TAGS[t[1]]) return t[1];
+  }
+  return '';
+}
 
 /* Apenas posts publicados nesta página */
 const PAGE_ORIGIN_TAG = 'loresocial-page-post';
@@ -1795,6 +1825,8 @@ function buildFbPostHtml(ev, p, options = {}) {
     : `<i class="fa-solid fa-user"></i>`;
   const isSensitive = isExplicitEvent(ev);
   const warning = (safeMode && isSensitive) ? `<div class="mb-2 inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full"><i class="fa-solid fa-shield-halved"></i> Conteúdo sensível</div>` : '';
+  const visTag = getEventVisibilityTag(ev);
+  const visBadge = visTag ? `<span>·</span><span class="text-secondary font-medium text-[12px]">#${escapeHtml(visTag)}</span>` : '';
   let textHtml = '';
   if (cleanContent) {
     const linked = linkifyAndEscape(cleanContent);
@@ -1816,7 +1848,7 @@ function buildFbPostHtml(ev, p, options = {}) {
   const menuHtml = isMe ? '' : `<div class="fb-post-menu" onclick="event.stopPropagation()"><button type="button" class="fb-post-menu-btn" onclick="togglePostMenu('${ev.id}', event)" title="Opções"><i class="fa-solid fa-ellipsis-vertical"></i></button><div id="post-menu-${ev.id}" class="fb-post-menu-dropdown"><button type="button" class="fb-post-menu-item" onclick="toggleFollowFromPost('${ev.pubkey}', event)"><i class="fa-solid ${isFollowing ? 'fa-user-check' : 'fa-user-plus'}"></i>${isFollowing ? 'Deixar de seguir' : 'Seguir'}</button><button type="button" class="fb-post-menu-item" onclick="prioritizeCreator('${ev.pubkey}', event)"><i class="fa-solid fa-arrow-up"></i>${isPrioritized ? 'Remover prioridade' : 'Priorizar criador'}</button><button type="button" class="fb-post-menu-item ${isDismissed ? '' : 'danger'}" onclick="dismissCreator('${ev.pubkey}', event)"><i class="fa-solid fa-eye-slash"></i>${isDismissed ? 'Parar de desprezar' : 'Desprezar criador'}</button></div></div>`;
   const followingBadge = isFollowing ? '<span>·</span><span class="text-secondary font-medium text-[12px]">Seguindo</span>' : '';
   const prioBadge = isPrioritized ? '<span>·</span><span class="text-amber-600 font-medium text-[12px]">Priorizado</span>' : '';
-  return `<div class="fb-post"><div class="fb-post-inner"><div class="fb-post-header"><div class="fb-avatar ${avSize}" onclick="openUserProfileModal('${ev.pubkey}')">${avatar}</div><div class="min-w-0 flex-1"><div class="flex items-center gap-2 flex-wrap"><div class="fb-author" onclick="openUserProfileModal('${ev.pubkey}')">${escapeHtml(displayName)}</div>${followBtn}</div><div class="fb-meta"><span>${timeAgo}</span>${followingBadge}${prioBadge}<span>·</span><button type="button" onclick="translatePostText('${ev.id}','${esc}')" class="text-[12px] text-secondary font-medium hover:underline">Traduzir</button></div></div>${menuHtml}</div>${warning}${textHtml}<div id="translation-${ev.id}" class="hidden mb-2"></div></div>${mediaHtml || ''}<div class="fb-stats"><button type="button" onclick="openLikesModal('${ev.id}')" class="hover:underline"><i class="fa-solid fa-thumbs-up text-[#1877f2] text-xs mr-1"></i><span id="like-count-${ev.id}">${likesCount}</span></button><button type="button" onclick="openCommentsModal('${ev.id}','${ev.pubkey}')" class="hover:underline"><span id="comment-count-${ev.id}">${commentsCount}</span> comentário${commentsCount === 1 ? '' : 's'}</button></div><div class="fb-actions"><button type="button" id="like-btn-${ev.id}" onclick="toggleLikePost('${ev.id}','${ev.pubkey}')" class="${likeClass}"><i class="${likeIcon}"></i><span>${likeLabel}</span></button><button type="button" onclick="openCommentsModal('${ev.id}','${ev.pubkey}')" class="fb-action-btn"><i class="fa-regular fa-comment"></i><span>Comentar</span></button><button type="button" onclick="sharePost('${ev.id}','${esc}')" class="fb-action-btn"><i class="fa-solid fa-share"></i><span>Compartilhar</span></button></div></div>`;
+  return `<div class="fb-post"><div class="fb-post-inner"><div class="fb-post-header"><div class="fb-avatar ${avSize}" onclick="openUserProfileModal('${ev.pubkey}')">${avatar}</div><div class="min-w-0 flex-1"><div class="flex items-center gap-2 flex-wrap"><div class="fb-author" onclick="openUserProfileModal('${ev.pubkey}')">${escapeHtml(displayName)}</div>${followBtn}</div><div class="fb-meta"><span>${timeAgo}</span>${visBadge}${followingBadge}${prioBadge}<span>·</span><button type="button" onclick="translatePostText('${ev.id}','${esc}')" class="text-[12px] text-secondary font-medium hover:underline">Traduzir</button></div></div>${menuHtml}</div>${warning}${textHtml}<div id="translation-${ev.id}" class="hidden mb-2"></div></div>${mediaHtml || ''}<div class="fb-stats"><button type="button" onclick="openLikesModal('${ev.id}')" class="hover:underline"><i class="fa-solid fa-thumbs-up text-[#1877f2] text-xs mr-1"></i><span id="like-count-${ev.id}">${likesCount}</span></button><button type="button" onclick="openCommentsModal('${ev.id}','${ev.pubkey}')" class="hover:underline"><span id="comment-count-${ev.id}">${commentsCount}</span> comentário${commentsCount === 1 ? '' : 's'}</button></div><div class="fb-actions"><button type="button" id="like-btn-${ev.id}" onclick="toggleLikePost('${ev.id}','${ev.pubkey}')" class="${likeClass}"><i class="${likeIcon}"></i><span>${likeLabel}</span></button><button type="button" onclick="openCommentsModal('${ev.id}','${ev.pubkey}')" class="fb-action-btn"><i class="fa-regular fa-comment"></i><span>Comentar</span></button><button type="button" onclick="sharePost('${ev.id}','${esc}')" class="fb-action-btn"><i class="fa-solid fa-share"></i><span>Compartilhar</span></button></div></div>`;
 }
 
 window.closeAllPostMenus = function() { document.querySelectorAll('.fb-post-menu-dropdown.open').forEach(el => el.classList.remove('open')); };
@@ -1918,14 +1950,6 @@ window.openUserProfileModal = async function(pubkey) {
 window.closeUserProfileModal = function() {
   const modal = document.getElementById('userProfileModal'), content = document.getElementById('userProfileModalContent');
   if (modal && content) { modal.classList.remove('opacity-100'); modal.classList.add('opacity-0', 'pointer-events-none'); content.classList.add('translate-y-full'); }
-};
-
-window.updateCharCount = function() {
-  const textarea = document.getElementById('postTextArea'), counter = document.getElementById('charCounter');
-  if (!textarea || !counter) return;
-  const n = textarea.value.length;
-  counter.innerText = `${n} / 4000`;
-  counter.classList.toggle('text-red-500', n >= 4000);
 };
 
 window.switchAuthTab = function(mode) {
@@ -2197,7 +2221,6 @@ window.toggleFollowUser = async function(pubkey) {
 window.publishNostrNote = async function() {
   if (!currentUserData.privateKey) { alert('Faça login primeiro.'); openAuthModal(); return; }
   if (postMediaUploading) { alert('Aguarde o upload.'); return; }
-  let contentText = document.getElementById('postTextArea').value.trim();
 
   const ytRaw = (document.getElementById('youtubeEmbedInput')?.value || '').trim();
   let finalEmbedUrl = selectedFileType === 'youtube-embed' ? buildYoutubeEmbedUrlFromLink(selectedFileUrl) : null;
@@ -2210,21 +2233,16 @@ window.publishNostrNote = async function() {
     finalEmbedUrl = generatedFromLink;
   }
 
-  if (!contentText && !finalEmbedUrl) { alert('Escreva algo ou insira o link de um vídeo do YouTube.'); return; }
-  if (contentText.length > 4000) { alert('Máximo 4000 caracteres.'); return; }
+  if (!finalEmbedUrl) { alert('Insira o link de um vídeo do YouTube.'); return; }
 
-  let tags = [['t', PAGE_ORIGIN_TAG], ['client', 'LorePlay']];
-  if (finalEmbedUrl) {
-    tags.push(['embed', finalEmbedUrl]);
-    tags.push(['url', finalEmbedUrl]);
-    if (!contentText.includes(finalEmbedUrl)) contentText += (contentText ? '\n' : '') + finalEmbedUrl;
-  }
-  extractHashtags(contentText).forEach(h => { if (!tags.some(t => t[0] === 't' && t[1] === h)) tags.push(['t', h]); });
+  const visTag = VISIBILITY_TAGS[selectedVisibilityTag] ? selectedVisibilityTag : 'publico';
+  const tags = [['t', PAGE_ORIGIN_TAG], ['t', visTag], ['embed', finalEmbedUrl], ['url', finalEmbedUrl], ['client', 'LorePlay']];
   try {
-    const signedEvent = NostrTools.finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: contentText }, currentUserData.privateKey);
+    const signedEvent = NostrTools.finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: finalEmbedUrl }, currentUserData.privateKey);
     await Promise.any(pool.publish(RELAYS, signedEvent));
     alert('Publicado!');
-    document.getElementById('postTextArea').value = ''; updateCharCount(); removeSelectedFile();
+    removeSelectedFile();
+    selectPostVisibilityTag('publico');
     switchSection('feed'); await fetchNostrFeed();
   } catch { alert('Erro ao publicar.'); }
 };
