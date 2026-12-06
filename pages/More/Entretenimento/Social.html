@@ -66,6 +66,8 @@
 .fb-text{font-size:15px;line-height:1.3333;color:#050505;white-space:pre-wrap;word-break:break-word;margin-bottom:8px}
 .fb-media-wrap{margin:0;background:#000;width:100%;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;max-height:min(70vh,680px)}
 .fb-media-wrap img,.fb-media-wrap video{display:block;width:100%;height:auto;max-width:100%;max-height:min(70vh,680px);object-fit:contain;object-position:center;background:#000;image-rendering:auto;-webkit-backface-visibility:hidden;backface-visibility:hidden}
+.fb-media-wrap.yt-embed-wrap{aspect-ratio:16/9;background:#000}
+.fb-media-wrap.yt-embed-wrap iframe{width:100%;height:100%;border:0;display:block}
 .fb-media-wrap.safe-media-wrapper{max-height:min(70vh,680px);overflow:hidden}
 .fb-media-wrap.safe-media-wrapper img.safe-blur{max-height:min(70vh,680px);width:100%;object-fit:contain}
 .fb-stats{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;font-size:15px;color:#65676b;border-bottom:1px solid #e4e6eb}
@@ -384,19 +386,18 @@
 <div class="flex justify-end"><span id="charCounter" class="text-xs text-gray-400 font-mono">0 / 4000</span></div>
 </div>
 <div id="filePreviewContainer" class="hidden px-4 pb-3">
-<div class="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
-<img id="imagePreview" class="w-full max-h-80 object-contain hidden" alt="Preview">
-<video id="videoPreview" class="w-full max-h-80 object-contain hidden" controls></video>
+<div class="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-900">
+<div id="youtubeEmbedPreview" class="w-full aspect-video hidden"></div>
 <button type="button" onclick="removeSelectedFile()" class="absolute top-2 right-2 w-8 h-8 bg-black/60 text-white rounded-full flex items-center justify-center z-10"><i class="fa-solid fa-xmark text-sm"></i></button>
 </div>
 <p id="mediaUploadStatus" class="text-[11px] text-gray-400 mt-1.5"></p>
 </div>
-<div class="px-4 pb-3 flex items-center gap-3 flex-wrap">
-<label class="inline-flex items-center gap-2 px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-100 transition text-sm text-gray-700 font-medium">
-<i class="fa-solid fa-image text-green-500"></i><span>Foto / Vídeo</span>
-<input type="file" id="postMediaFileInput" accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,video/mp4,video/webm,video/quicktime" class="hidden" onchange="handlePostMediaFileSelect(event)">
-</label>
-<span class="text-[11px] text-gray-400">Upload via NIP-96</span>
+<div class="px-4 pb-3 space-y-2">
+<div class="flex gap-2 items-center">
+<input type="text" id="youtubeEmbedInput" placeholder="URL ou embed do YouTube (ex: https://www.youtube.com/embed/...)" class="w-full text-xs px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-secondary" onkeydown="if(event.key==='Enter'){event.preventDefault();applyYoutubeEmbedFromInput();}">
+<button type="button" onclick="applyYoutubeEmbedFromInput()" class="px-3 py-2.5 bg-secondary/10 text-secondary text-xs font-semibold rounded-xl flex-shrink-0 hover:bg-secondary/20 transition"><i class="fa-brands fa-youtube mr-1"></i>Embed</button>
+</div>
+<p class="text-[11px] text-gray-400">Apenas vídeos do YouTube em formato embed</p>
 </div>
 <div class="p-4 bg-gray-50 border-t border-gray-100">
 <button onclick="publishNostrNote()" class="w-full bg-secondary text-white py-2.5 rounded-xl text-sm font-semibold">Publicar na Rede</button>
@@ -699,6 +700,78 @@ const PARTNER_EVERY = 5;
 let partnerCampaigns = [], partnerCursor = 0;
 const LEVEL_ORDER = { diamante: 4, ouro: 3, plata: 2, bronze: 1 };
 
+/* Apenas posts publicados nesta página */
+const PAGE_ORIGIN_TAG = 'loresocial-page-post';
+function isFromThisPage(ev) {
+  if (!ev || !Array.isArray(ev.tags)) return false;
+  return ev.tags.some(t => t[0] === 't' && t[1] === PAGE_ORIGIN_TAG);
+}
+
+/* Extração e validação estrita de vídeo do YouTube em formato embed */
+function parseYoutubeEmbedUrl(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return null;
+
+  let candidateUrl = input;
+  const iframeSrcMatch = input.match(/<iframe[^>]+src=["']([^"']+)["']/i);
+  if (iframeSrcMatch?.[1]) candidateUrl = iframeSrcMatch[1].trim();
+
+  try {
+    const parsed = new URL(candidateUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host !== 'youtube.com' && host !== 'youtube-nocookie.com' && host !== 'm.youtube.com') return null;
+
+    let videoId = '';
+    if (parsed.pathname.startsWith('/embed/')) {
+      videoId = parsed.pathname.split('/embed/')[1]?.split(/[/?#]/)[0] || '';
+    } else {
+      return null;
+    }
+
+    if (!/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) return null;
+    return `https://www.youtube.com/embed/${videoId}`;
+  } catch {
+    return null;
+  }
+}
+
+function updateYoutubePreviewUI(embedUrl, statusText = '') {
+  const previewContainer = document.getElementById('filePreviewContainer');
+  const embedBox = document.getElementById('youtubeEmbedPreview');
+  const statusEl = document.getElementById('mediaUploadStatus');
+  if (!previewContainer || !embedBox) return;
+
+  if (embedUrl) {
+    embedBox.innerHTML = `<iframe src="${escapeHtml(embedUrl)}" title="YouTube embed preview" class="w-full h-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`;
+    embedBox.classList.remove('hidden');
+    previewContainer.classList.remove('hidden');
+    if (statusEl) statusEl.textContent = statusText || 'Vídeo YouTube embed pronto ✓';
+  } else {
+    embedBox.innerHTML = '';
+    embedBox.classList.add('hidden');
+    previewContainer.classList.add('hidden');
+    if (statusEl) statusEl.textContent = statusText || '';
+  }
+}
+
+window.applyYoutubeEmbedFromInput = function() {
+  const input = document.getElementById('youtubeEmbedInput');
+  const raw = (input?.value || '').trim();
+  if (!raw) {
+    removeSelectedFile();
+    return;
+  }
+  const embedUrl = parseYoutubeEmbedUrl(raw);
+  if (!embedUrl) {
+    alert('Insira um link válido do YouTube no formato embed (ex: https://www.youtube.com/embed/ID).');
+    return;
+  }
+  selectedFileUrl = embedUrl;
+  selectedFileType = 'youtube-embed';
+  if (input) input.value = embedUrl;
+  updateYoutubePreviewUI(embedUrl, 'Vídeo YouTube embed anexado ✓');
+};
+
 /* Dropdown vinculado à opção "Para você" */
 let paraVoceActive = true;
 let paraVoceSubfeed = 'para-voce';
@@ -921,36 +994,6 @@ window.handleProfileImageFileSelect = async function(event) {
     alert('Não foi possível enviar a imagem.\n' + (e.message || ''));
     if (urlInput) urlInput.value = '';
   } finally { profileImageUploading = false; }
-};
-
-window.handlePostMediaFileSelect = async function(event) {
-  const input = event?.target, file = input?.files?.[0];
-  const statusEl = document.getElementById('mediaUploadStatus');
-  const previewContainer = document.getElementById('filePreviewContainer');
-  const imagePreview = document.getElementById('imagePreview');
-  const videoPreview = document.getElementById('videoPreview');
-  if (!file) return;
-  if (!currentUserData.privateKey) { alert('Faça login primeiro.'); openAuthModal(); if (input) input.value = ''; return; }
-  const isImage = file.type.startsWith('image/'), isVideo = file.type.startsWith('video/');
-  if (!isImage && !isVideo) { alert('Selecione uma imagem ou vídeo.'); if (input) input.value = ''; return; }
-  const localUrl = URL.createObjectURL(file);
-  if (imagePreview) { imagePreview.classList.add('hidden'); imagePreview.removeAttribute('src'); }
-  if (videoPreview) { videoPreview.classList.add('hidden'); videoPreview.removeAttribute('src'); }
-  if (isImage && imagePreview) { imagePreview.src = localUrl; imagePreview.classList.remove('hidden'); }
-  else if (isVideo && videoPreview) { videoPreview.src = localUrl; videoPreview.classList.remove('hidden'); }
-  previewContainer?.classList.remove('hidden');
-  postMediaUploading = true; selectedFileUrl = null; selectedFileType = isImage ? 'image' : 'video';
-  if (statusEl) statusEl.textContent = 'Enviando (NIP-96)...';
-  try {
-    selectedFileUrl = await uploadFileNip96(file, currentUserData.privateKey);
-    selectedFileType = isImage ? 'image' : 'video';
-    if (statusEl) statusEl.textContent = 'Upload concluído ✓';
-  } catch (e) {
-    console.error(e);
-    if (statusEl) statusEl.textContent = 'Falha: ' + (e.message || '');
-    alert('Não foi possível enviar o arquivo.\n' + (e.message || ''));
-    removeSelectedFile();
-  } finally { postMediaUploading = false; if (input) input.value = ''; }
 };
 
 function parseCampaignFromEvent(ev) {
@@ -1193,6 +1236,24 @@ window.addEventListener('DOMContentLoaded', () => {
       if (icon) { icon.classList.toggle('fa-eye', !isPass); icon.classList.toggle('fa-eye-slash', isPass); }
     });
   }
+  const ytInput = document.getElementById('youtubeEmbedInput');
+  if (ytInput) {
+    ytInput.addEventListener('input', () => {
+      const val = ytInput.value.trim();
+      if (!val) {
+        selectedFileUrl = null;
+        selectedFileType = null;
+        updateYoutubePreviewUI(null, '');
+        return;
+      }
+      const parsedEmbed = parseYoutubeEmbedUrl(val);
+      if (parsedEmbed) {
+        selectedFileUrl = parsedEmbed;
+        selectedFileType = 'youtube-embed';
+        updateYoutubePreviewUI(parsedEmbed, 'Vídeo YouTube embed pronto ✓');
+      }
+    });
+  }
   document.addEventListener('click', (e) => {
     closeAllPostMenus();
     if (!e.target.closest('#paraVoceWrapper') && !e.target.closest('#paraVoceDropdownMenu')) {
@@ -1332,6 +1393,12 @@ window.revealVideo = function(container, videoUrl) {
   container.className = 'fb-media-wrap'; container.onclick = null;
   container.innerHTML = `<video src="${escapeHtml(videoUrl)}" controls autoplay playsinline></video>`;
 };
+window.revealYoutubeEmbed = function(container, embedUrl) {
+  if (!askUserConfirmation('Carregar este vídeo do YouTube?')) return;
+  container.className = 'fb-media-wrap yt-embed-wrap';
+  container.onclick = null;
+  container.innerHTML = `<iframe src="${escapeHtml(embedUrl)}" title="YouTube video player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`;
+};
 window.revealLink = function(spanElement, url) {
   if (!askUserConfirmation('Abrir este link?')) return;
   const a = document.createElement('a');
@@ -1411,12 +1478,13 @@ function isLinkOnlyPost(ev) {
   if (!ev) return false;
   let content = (ev.content || '').trim(); if (!content) return false;
   content = content.replace(/(https?:\/\/[^\s]+\.(?:png|jpg|jpeg|gif|webp|mp4|webm))(?:\?[^\s]*)?/gi, '');
+  content = content.replace(/https?:\/\/(?:www\.|m\.)?youtube(?:-nocookie)?\.com\/embed\/[a-zA-Z0-9_-]{6,20}[^\s]*/gi, '');
   const urls = content.match(/(https?:\/\/[^\s]+)/gi) || [];
   if (!urls.length) return false;
   return content.replace(/(https?:\/\/[^\s]+)/gi, '').trim().length === 0;
 }
 function isMediaUrl(url) { return /\.(png|jpe?g|gif|webp|avif|bmp|svg|mp4|webm|ogg|mov)(\?|$)/i.test(url || ''); }
-function isFeedEligiblePost(ev) { return !!(ev && !isLinkOnlyPost(ev)); }
+function isFeedEligiblePost(ev) { return !!(ev && isFromThisPage(ev) && !isLinkOnlyPost(ev)); }
 function getPostEngagement(ev) {
   return (postLikesCache.get(ev.id) || new Set()).size + (postCommentsCache.get(ev.id) || 0);
 }
@@ -1428,6 +1496,12 @@ function buildImageHtml(url) {
 function buildVideoHtml(url) {
   if (!safeMode) return `<div class="fb-media-wrap"><video src="${escapeHtml(url)}" controls playsinline preload="metadata"></video></div>`;
   return `<div class="fb-media-wrap safe-video-blocked" onclick="revealVideo(this, '${escapeHtml(url)}')"><i class="fa-solid fa-video-slash text-2xl"></i><div class="text-sm font-semibold">Vídeo bloqueado</div><div class="text-[11px] opacity-80">Clique para carregar</div></div>`;
+}
+function buildYoutubeEmbedHtml(embedUrl) {
+  if (!safeMode) {
+    return `<div class="fb-media-wrap yt-embed-wrap"><iframe src="${escapeHtml(embedUrl)}" title="YouTube video player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`;
+  }
+  return `<div class="fb-media-wrap safe-video-blocked" onclick="revealYoutubeEmbed(this, '${escapeHtml(embedUrl)}')"><i class="fa-brands fa-youtube text-2xl"></i><div class="text-sm font-semibold">Vídeo do YouTube bloqueado</div><div class="text-[11px] opacity-80">Clique para carregar</div></div>`;
 }
 window.carouselGo = function(carouselId, direction) {
   const root = document.getElementById(carouselId); if (!root) return;
@@ -1468,15 +1542,27 @@ function extractMediaAndCleanText(ev) {
   function pushMedia(html, key) { if (!html || (key && seen.has(key))) return; if (key) seen.add(key); mediaItems.push(html); }
   if (ev.tags?.length) {
     ev.tags.forEach(tag => {
-      if (tag[0] === 'image' && tag[1]) { pushMedia(buildImageHtml(tag[1]), tag[1]); cleanContent = cleanContent.split(tag[1]).join(''); }
+      if (tag[0] === 'embed' && tag[1]) {
+        const yt = parseYoutubeEmbedUrl(tag[1]);
+        if (yt) { pushMedia(buildYoutubeEmbedHtml(yt), yt); cleanContent = cleanContent.split(tag[1]).join(''); }
+      } else if (tag[0] === 'image' && tag[1]) { pushMedia(buildImageHtml(tag[1]), tag[1]); cleanContent = cleanContent.split(tag[1]).join(''); }
       else if (tag[0] === 'video' && tag[1]) { pushMedia(buildVideoHtml(tag[1]), tag[1]); cleanContent = cleanContent.split(tag[1]).join(''); }
-      else if ((tag[0] === 'url' || tag[0] === 'r') && tag[1] && isMediaUrl(tag[1])) {
-        if (/\.(mp4|webm|ogg|mov)(\?|$)/i.test(tag[1])) pushMedia(buildVideoHtml(tag[1]), tag[1]);
-        else pushMedia(buildImageHtml(tag[1]), tag[1]);
-        cleanContent = cleanContent.split(tag[1]).join('');
+      else if ((tag[0] === 'url' || tag[0] === 'r') && tag[1]) {
+        const yt = parseYoutubeEmbedUrl(tag[1]);
+        if (yt) { pushMedia(buildYoutubeEmbedHtml(yt), yt); cleanContent = cleanContent.split(tag[1]).join(''); }
+        else if (isMediaUrl(tag[1])) {
+          if (/\.(mp4|webm|ogg|mov)(\?|$)/i.test(tag[1])) pushMedia(buildVideoHtml(tag[1]), tag[1]);
+          else pushMedia(buildImageHtml(tag[1]), tag[1]);
+          cleanContent = cleanContent.split(tag[1]).join('');
+        }
       }
     });
   }
+  cleanContent = cleanContent.replace(/https?:\/\/(?:www\.|m\.)?youtube(?:-nocookie)?\.com\/embed\/[a-zA-Z0-9_-]{6,20}[^\s]*/gi, (url) => {
+    const yt = parseYoutubeEmbedUrl(url);
+    if (yt) { pushMedia(buildYoutubeEmbedHtml(yt), yt); return ''; }
+    return url;
+  });
   cleanContent = cleanContent.replace(/(https?:\/\/[^\s]+\.(?:png|jpe?g|gif|webp|avif|bmp|svg))(?:\?[^\s]*)?/gi, (url) => { pushMedia(buildImageHtml(url), url); return ''; });
   cleanContent = cleanContent.replace(/(https?:\/\/[^\s]+\.(?:mp4|webm|ogg|mov))(?:\?[^\s]*)?/gi, (url) => { pushMedia(buildVideoHtml(url), url); return ''; });
   return { cleanContent: cleanContent.trim(), mediaHtml: mediaItems.length >= 2 ? buildCarouselHtml(mediaItems) : (mediaItems[0] || '') };
@@ -1788,10 +1874,10 @@ window.openUserProfileModal = async function(pubkey) {
   const isFollowing = followingList.has(pubkey);
   const followBtnHtml = isMe ? '' : `<button type="button" id="followBtn-${pubkey}" onclick="toggleFollowUser('${pubkey}')" class="mt-3 px-5 py-2 rounded-xl text-xs font-semibold transition ${isFollowing ? 'bg-gray-100 text-gray-700 border border-gray-200' : 'bg-secondary text-white'}"><i class="fa-solid ${isFollowing ? 'fa-user-check' : 'fa-user-plus'} mr-1"></i>${isFollowing ? 'Seguindo' : 'Seguir'}</button>`;
   header.innerHTML = `<div class="flex flex-col items-center text-center space-y-3"><div class="w-20 h-20 rounded-full bg-gray-200 flex items-center justify-center text-secondary overflow-hidden relative border-2 border-white shadow">${avatarHtml}</div><div><h2 class="font-bold text-base font-mono">${escapeHtml(displayName)}</h2>${p.about ? `<p class="text-xs text-gray-500 mt-1 max-w-xs">${escapeHtml(p.about)}</p>` : ''}</div>${followBtnHtml}</div>`;
-  let userPosts = (cachedEvents || []).filter(ev => ev.pubkey === pubkey);
+  let userPosts = (cachedEvents || []).filter(ev => ev.pubkey === pubkey && isFromThisPage(ev));
   try {
-    const fromRelays = await pool.querySync(RELAYS, { kinds: [1], authors: [pubkey], limit: 40 });
-    if (fromRelays?.length) { const map = new Map(userPosts.map(e => [e.id, e])); fromRelays.forEach(e => map.set(e.id, e)); userPosts = Array.from(map.values()); }
+    const fromRelays = await pool.querySync(RELAYS, { kinds: [1], authors: [pubkey], '#t': [PAGE_ORIGIN_TAG], limit: 40 });
+    if (fromRelays?.length) { const map = new Map(userPosts.map(e => [e.id, e])); fromRelays.filter(isFromThisPage).forEach(e => map.set(e.id, e)); userPosts = Array.from(map.values()); }
   } catch {}
   const ids = userPosts.map(e => e.id);
   await Promise.all([fetchReactionsForPosts(ids), fetchCommentCountsForPosts(ids)]);
@@ -2091,14 +2177,26 @@ window.publishNostrNote = async function() {
   if (!currentUserData.privateKey) { alert('Faça login primeiro.'); openAuthModal(); return; }
   if (postMediaUploading) { alert('Aguarde o upload.'); return; }
   let contentText = document.getElementById('postTextArea').value.trim();
-  if (!contentText && !selectedFileUrl) { alert('Escreva algo ou anexe mídia.'); return; }
+
+  const ytRaw = (document.getElementById('youtubeEmbedInput')?.value || '').trim();
+  let finalEmbedUrl = selectedFileType === 'youtube-embed' ? parseYoutubeEmbedUrl(selectedFileUrl) : null;
+  if (ytRaw) {
+    const parsedFromInput = parseYoutubeEmbedUrl(ytRaw);
+    if (!parsedFromInput) {
+      alert('Apenas vídeos do YouTube no formato embed são permitidos (ex: https://www.youtube.com/embed/ID).');
+      return;
+    }
+    finalEmbedUrl = parsedFromInput;
+  }
+
+  if (!contentText && !finalEmbedUrl) { alert('Escreva algo ou adicione um vídeo do YouTube em embed.'); return; }
   if (contentText.length > 4000) { alert('Máximo 4000 caracteres.'); return; }
-  let tags = [];
-  if (selectedFileUrl) {
-    if (selectedFileType === 'image') tags.push(['image', selectedFileUrl]);
-    else if (selectedFileType === 'video') tags.push(['video', selectedFileUrl]);
-    tags.push(['url', selectedFileUrl]);
-    if (!contentText.includes(selectedFileUrl)) contentText += (contentText ? '\n' : '') + selectedFileUrl;
+
+  let tags = [['t', PAGE_ORIGIN_TAG], ['client', 'LorePlay']];
+  if (finalEmbedUrl) {
+    tags.push(['embed', finalEmbedUrl]);
+    tags.push(['url', finalEmbedUrl]);
+    if (!contentText.includes(finalEmbedUrl)) contentText += (contentText ? '\n' : '') + finalEmbedUrl;
   }
   extractHashtags(contentText).forEach(h => { if (!tags.some(t => t[0] === 't' && t[1] === h)) tags.push(['t', h]); });
   try {
@@ -2110,13 +2208,10 @@ window.publishNostrNote = async function() {
   } catch { alert('Erro ao publicar.'); }
 };
 window.removeSelectedFile = function() {
-  document.getElementById('filePreviewContainer')?.classList.add('hidden');
-  const imagePreview = document.getElementById('imagePreview'), videoPreview = document.getElementById('videoPreview');
-  if (imagePreview) { imagePreview.classList.add('hidden'); imagePreview.removeAttribute('src'); }
-  if (videoPreview) { videoPreview.classList.add('hidden'); videoPreview.removeAttribute('src'); }
-  const statusEl = document.getElementById('mediaUploadStatus'); if (statusEl) statusEl.textContent = '';
-  const fileInput = document.getElementById('postMediaFileInput'); if (fileInput) fileInput.value = '';
+  const ytInput = document.getElementById('youtubeEmbedInput');
+  if (ytInput) ytInput.value = '';
   selectedFileUrl = null; selectedFileType = null;
+  updateYoutubePreviewUI(null, '');
 };
 
 window.toggleLikePost = async function(postId, authorPubkey) {
@@ -2397,15 +2492,16 @@ async function fetchNostrFeed() {
   const feed = document.getElementById('feed-para-voce');
   feed.innerHTML = getFeedSkeletonHtml(3);
   try {
-    const events = await pool.querySync(RELAYS, { kinds: [1], limit: 120 });
-    if (events?.length) {
-      const unique = Array.from(new Map(events.map(e => [e.id, e])).values());
+    const events = await pool.querySync(RELAYS, { kinds: [1], '#t': [PAGE_ORIGIN_TAG], limit: 120 });
+    const pageEvents = (events || []).filter(isFromThisPage);
+    if (pageEvents.length) {
+      const unique = Array.from(new Map(pageEvents.map(e => [e.id, e])).values());
       cachedEvents = unique;
       oldestTimestamp = Math.min(...unique.map(e => e.created_at));
       const ids = unique.map(e => e.id);
       await Promise.all([fetchReactionsForPosts(ids), fetchCommentCountsForPosts(ids)]);
       renderFeeds();
-    } else feed.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Nenhum post nos relays.</div>`;
+    } else feed.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Nenhum post publicado nesta página ainda.</div>`;
   } catch { feed.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Falha ao conectar aos relays.</div>`; }
 }
 async function fetchMoreNostrFeed() {
@@ -2413,9 +2509,10 @@ async function fetchMoreNostrFeed() {
   isLoadingMore = true;
   document.getElementById('feed-loading-more')?.classList.remove('hidden');
   try {
-    const events = await pool.querySync(RELAYS, { kinds: [1], until: oldestTimestamp - 1, limit: 50 });
-    if (events?.length) {
-      const unique = Array.from(new Map(events.map(e => [e.id, e])).values());
+    const events = await pool.querySync(RELAYS, { kinds: [1], '#t': [PAGE_ORIGIN_TAG], until: oldestTimestamp - 1, limit: 50 });
+    const pageEvents = (events || []).filter(isFromThisPage);
+    if (pageEvents.length) {
+      const unique = Array.from(new Map(pageEvents.map(e => [e.id, e])).values());
       oldestTimestamp = Math.min(oldestTimestamp, ...unique.map(e => e.created_at));
       const map = new Map(cachedEvents.map(e => [e.id, e]));
       unique.forEach(e => map.set(e.id, e));
@@ -2449,7 +2546,7 @@ function _renderFeedsInternal() {
   const qTag = normalizeHashtagQuery(rawQuery);
   if (clearBtn) clearBtn.classList.toggle('hidden', !rawQuery);
 
-  let eventsToRender = [...cachedEvents].filter(ev => !dismissCreators.has(ev.pubkey));
+  let eventsToRender = [...cachedEvents].filter(ev => isFromThisPage(ev) && !dismissCreators.has(ev.pubkey));
 
   if (paraVoceSubfeed === 'seguindo') {
     eventsToRender = eventsToRender.filter(ev => followingList.has(ev.pubkey));
