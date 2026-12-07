@@ -110,7 +110,6 @@
 .fb-post-follow-btn:hover{background:#f5f3ff}
 .fb-post-follow-btn.following:hover{background:#e4e6eb}
 
-/* Chamada para discussão no post */
 .fb-discussion-prompt{
   display:flex;
   align-items:flex-start;
@@ -132,7 +131,6 @@
   flex-shrink:0;
 }
 
-/* Modal de Discussão do Post */
 #postDiscussionModal{
   display:none;
   position:fixed;
@@ -261,7 +259,6 @@
   border-top:1px solid #e5e7eb;
 }
 
-/* GIFs e Stickers no Modal de Discussão */
 .discussion-sticker-btn{
   width:36px;
   height:36px;
@@ -396,7 +393,6 @@
   }
 }
 
-/* Toggle Normal / Post Especial no formulário de postagem */
 .post-type-toggle{
   display:grid;
   grid-template-columns:1fr 1fr;
@@ -427,7 +423,6 @@
   box-shadow:0 2px 8px rgba(124,58,237,.22);
 }
 
-/* Lista vertical de botões horizontais de opções de posts especiais */
 .special-post-options-list{
   display:flex;
   flex-direction:column;
@@ -496,7 +491,6 @@
   color:#ffffff;
 }
 
-/* Barra de busca arredondada abaixo de toptabbars */
 .feed-glow-search-wrap{position:relative;display:flex;align-items:center;width:100%}
 .feed-glow-search-input{
   width:100%;
@@ -552,7 +546,6 @@
 }
 .feed-glow-search-btn:active{transform:scale(.94)}
 
-/* Dropdown vinculado à opção Para você */
 #paraVoceWrapper{position:relative;display:inline-flex;align-items:center;flex-shrink:0}
 #paraVoceDropdownMenu{
   display:none;
@@ -586,7 +579,6 @@
 .para-voce-dropdown-item:hover{background:#f3f4f6;color:#111827}
 .para-voce-dropdown-item.active{background:#f5f3ff;color:#7c3aed;font-weight:700}
 
-/* Toggle Switch Modo Restrito no Menu */
 .restricted-mode-switch{position:relative;display:inline-flex;align-items:center;cursor:pointer;flex-shrink:0}
 .restricted-mode-switch input{position:absolute;opacity:0;width:0;height:0}
 .restricted-mode-slider{
@@ -1054,15 +1046,20 @@ let selectedVisibilityTag = 'publico';
 let postCreationMode = 'normal';
 let selectedSpecialPostOption = null;
 
-/* Estado do Modal de Discussão + GIFs/Stickers */
+/* Estado do Modal de Discussão + GIFs/Stickers pela rede Nostr */
 let activeDiscussionPostId = null;
 let discussionMessagesCache = new Map(); // postId -> Array<Event>
 let discussionSubscription = null;
 let discussionStickerPickerOpen = false;
 let discussionStickerTab = 'gifs';
 let selectedDiscussionMedia = null; // { url, label, kind }
+let networkGifItems = [];
+let networkStickerItems = [];
+let networkDiscussionMediaLoaded = false;
+let networkDiscussionMediaLoading = false;
+let networkDiscussionMediaSub = null;
 
-const DISCUSSION_GIF_ITEMS = [
+const DISCUSSION_FALLBACK_GIFS = [
   { label: 'Risada', tags: 'risada rindo lol haha', url: 'https://media.giphy.com/media/10JhviFuU2gWD6/giphy.gif' },
   { label: 'Aplausos', tags: 'aplausos palmas parabens clap', url: 'https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif' },
   { label: 'Chocado', tags: 'chocado uau surpresa wow', url: 'https://media.giphy.com/media/5VKbvrjxpVJCM/giphy.gif' },
@@ -1071,7 +1068,7 @@ const DISCUSSION_GIF_ITEMS = [
   { label: 'Pensando', tags: 'pensando duvida hmm think', url: 'https://media.giphy.com/media/a5viI92PAF89q/giphy.gif' }
 ];
 
-const DISCUSSION_STICKER_ITEMS = [
+const DISCUSSION_FALLBACK_STICKERS = [
   { label: 'Coração Roxo', tags: 'coracao amor love roxo', url: 'https://em-content.zobj.net/source/apple/391/purple-heart_1f49c.png' },
   { label: 'Fogo', tags: 'fogo fire hype', url: 'https://em-content.zobj.net/source/apple/391/fire_1f525.png' },
   { label: 'Choro de Rir', tags: 'rir risada haha lol', url: 'https://em-content.zobj.net/source/apple/391/face-with-tears-of-joy_1f602.png' },
@@ -1080,10 +1077,9 @@ const DISCUSSION_STICKER_ITEMS = [
   { label: 'Olhos', tags: 'olhos olhando atencao', url: 'https://em-content.zobj.net/source/apple/391/eyes_1f440.png' }
 ];
 
-/* Reações com emojis em menu flutuante */
 const REACTION_EMOJIS = ['😂', '❤️', '🔥', '😮', '😢', '👏'];
-let postEmojiCountsCache = new Map(); // postId -> Map(emoji -> Set(pubkeys))
-let userEmojiReactionsCache = new Map(); // postId -> Set(emoji)
+let postEmojiCountsCache = new Map();
+let userEmojiReactionsCache = new Map();
 let activeEmojiPickerPostId = null;
 let activeEmojiPickerAnchorEl = null;
 
@@ -1460,7 +1456,148 @@ window.selectParaVoceSubfeed = function(subfeed, event) {
   renderFeeds();
 };
 
-/* Posicionamento, GIFs/Stickers e controle do Modal de Discussão */
+/* GIFs e Stickers puxados da rede Nostr (padrão LoreSocial chat) */
+function isSafeMediaUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw || !/^https?:\/\//i.test(raw)) return false;
+  if (isBlockedDomain(raw)) return false;
+  return true;
+}
+
+function parseNetworkMediaEvent(ev) {
+  if (!ev || isExplicitEvent(ev)) return null;
+  const tags = Array.isArray(ev.tags) ? ev.tags : [];
+  const tValues = tags.filter(t => t[0] === 't' && t[1]).map(t => String(t[1]).trim().toLowerCase());
+  const getTagVal = (key) => {
+    const found = tags.find(t => t[0] === key && t[1]);
+    return found ? String(found[1]).trim() : '';
+  };
+
+  let parsedContent = null;
+  const rawContent = String(ev.content || '').trim();
+  if (rawContent.startsWith('{') && rawContent.endsWith('}')) {
+    try { parsedContent = JSON.parse(rawContent); } catch { parsedContent = null; }
+  }
+
+  const candidateUrl =
+    (parsedContent && (parsedContent.url || parsedContent.image || parsedContent.src || parsedContent.gif || parsedContent.sticker)) ||
+    getTagVal('image') ||
+    getTagVal('url') ||
+    getTagVal('r') ||
+    (rawContent.match(/https?:\/\/[^\s"'<>]+/i)?.[0] || '');
+
+  if (!isSafeMediaUrl(candidateUrl)) return null;
+
+  const kindHint = String(
+    (parsedContent && (parsedContent.kind || parsedContent.type || parsedContent.category)) ||
+    getTagVal('type') ||
+    getTagVal('category') ||
+    ''
+  ).toLowerCase();
+
+  const isSticker =
+    kindHint.includes('sticker') ||
+    tValues.some(t => t.includes('sticker')) ||
+    /sticker/i.test(rawContent);
+
+  const isGif =
+    !isSticker && (
+      kindHint.includes('gif') ||
+      tValues.some(t => t.includes('gif')) ||
+      /\.gif(\?|$)/i.test(candidateUrl) ||
+      /giphy\.com|tenor\.com/i.test(candidateUrl)
+    );
+
+  if (!isSticker && !isGif) return null;
+
+  const label =
+    (parsedContent && (parsedContent.label || parsedContent.name || parsedContent.title)) ||
+    getTagVal('alt') ||
+    getTagVal('name') ||
+    (isSticker ? 'Sticker' : 'GIF');
+
+  const extraTags = [
+    ...(parsedContent && Array.isArray(parsedContent.tags) ? parsedContent.tags : []),
+    ...tValues,
+    label
+  ].join(' ');
+
+  return {
+    id: ev.id,
+    kind: isSticker ? 'stickers' : 'gifs',
+    url: candidateUrl,
+    label: String(label).slice(0, 40),
+    tags: String(extraTags),
+    created_at: ev.created_at || 0
+  };
+}
+
+function mergeNetworkMediaItems(parsedList) {
+  const gifMap = new Map(networkGifItems.map(i => [i.url, i]));
+  const stickerMap = new Map(networkStickerItems.map(i => [i.url, i]));
+
+  for (const item of parsedList) {
+    if (!item || !item.url) continue;
+    if (item.kind === 'stickers') {
+      const prev = stickerMap.get(item.url);
+      if (!prev || (item.created_at || 0) >= (prev.created_at || 0)) {
+        stickerMap.set(item.url, item);
+      }
+    } else {
+      const prev = gifMap.get(item.url);
+      if (!prev || (item.created_at || 0) >= (prev.created_at || 0)) {
+        gifMap.set(item.url, item);
+      }
+    }
+  }
+
+  networkGifItems = Array.from(gifMap.values()).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  networkStickerItems = Array.from(stickerMap.values()).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+}
+
+async function fetchNetworkDiscussionMedia() {
+  if (!pool) return;
+  networkDiscussionMediaLoading = true;
+  if (discussionStickerPickerOpen) renderDiscussionStickerGrid();
+
+  try {
+    const events = await pool.querySync(RELAYS, {
+      kinds: [1, 30078],
+      '#t': ['gif', 'gifs', 'sticker', 'stickers', 'loresocial-gif', 'loresocial-sticker', 'loresocial-chat'],
+      limit: 120
+    });
+    const parsed = (events || []).map(parseNetworkMediaEvent).filter(Boolean);
+    mergeNetworkMediaItems(parsed);
+  } catch (e) {
+    console.warn('Erro ao buscar GIFs e stickers na rede Nostr:', e);
+  } finally {
+    networkDiscussionMediaLoaded = true;
+    networkDiscussionMediaLoading = false;
+    if (discussionStickerPickerOpen) renderDiscussionStickerGrid();
+  }
+
+  if (!networkDiscussionMediaSub) {
+    try {
+      networkDiscussionMediaSub = pool.subscribeMany(
+        RELAYS,
+        [{
+          kinds: [1, 30078],
+          '#t': ['gif', 'gifs', 'sticker', 'stickers', 'loresocial-gif', 'loresocial-sticker', 'loresocial-chat'],
+          since: Math.floor(Date.now() / 1000) - 30
+        }],
+        {
+          onevent: (ev) => {
+            const parsed = parseNetworkMediaEvent(ev);
+            if (!parsed) return;
+            mergeNetworkMediaItems([parsed]);
+            if (discussionStickerPickerOpen) renderDiscussionStickerGrid();
+          }
+        }
+      );
+    } catch {}
+  }
+}
+
 function setDiscussionStickerPickerState(open) {
   discussionStickerPickerOpen = !!open;
   const picker = document.getElementById('discussionStickerPicker');
@@ -1469,6 +1606,9 @@ function setDiscussionStickerPickerState(open) {
   if (btn) btn.classList.toggle('active', discussionStickerPickerOpen);
   if (discussionStickerPickerOpen) {
     renderDiscussionStickerGrid();
+    if (!networkDiscussionMediaLoaded || !networkGifItems.length || !networkStickerItems.length) {
+      fetchNetworkDiscussionMedia();
+    }
   }
 }
 
@@ -1482,26 +1622,36 @@ window.setDiscussionStickerTab = function(tab) {
   document.getElementById('discussionTabGif')?.classList.toggle('active', discussionStickerTab === 'gifs');
   document.getElementById('discussionTabSticker')?.classList.toggle('active', discussionStickerTab === 'stickers');
   renderDiscussionStickerGrid();
+  fetchNetworkDiscussionMedia();
 };
 
 window.renderDiscussionStickerGrid = function() {
   const grid = document.getElementById('discussionStickerGrid');
   if (!grid) return;
   const query = (document.getElementById('discussionStickerSearch')?.value || '').trim().toLowerCase();
-  const source = discussionStickerTab === 'stickers' ? DISCUSSION_STICKER_ITEMS : DISCUSSION_GIF_ITEMS;
+
+  const isStickers = discussionStickerTab === 'stickers';
+  const netList = isStickers ? networkStickerItems : networkGifItems;
+  const fallbackList = isStickers ? DISCUSSION_FALLBACK_STICKERS : DISCUSSION_FALLBACK_GIFS;
+  const source = netList.length ? netList : fallbackList;
+
   const filtered = query
     ? source.filter(item => `${item.label} ${item.tags}`.toLowerCase().includes(query))
     : source;
 
+  const statusNote = networkDiscussionMediaLoading
+    ? `<div class="col-span-full text-[10px] text-secondary font-medium flex items-center gap-1.5"><i class="fa-solid fa-spinner fa-spin"></i><span>Sincronizando ${isStickers ? 'stickers' : 'GIFs'} pela rede...</span></div>`
+    : '';
+
   if (!filtered.length) {
-    grid.innerHTML = `<div class="col-span-full text-center text-[11px] text-gray-400 py-4">Nenhum item encontrado.</div>`;
+    grid.innerHTML = `${statusNote}<div class="col-span-full text-center text-[11px] text-gray-400 py-4">Nenhum item encontrado.</div>`;
     return;
   }
 
-  grid.innerHTML = filtered.map((item, idx) => {
-    const kindLabel = discussionStickerTab === 'stickers' ? 'Sticker' : 'GIF';
-    return `<button type="button" onclick="selectDiscussionStickerOrGif('${escapeAttr(item.url)}', '${escapeAttr(item.label)}', '${kindLabel}', event)" class="discussion-sticker-item" title="${escapeAttr(item.label)}"><img src="${escapeAttr(item.url)}" alt="${escapeAttr(item.label)}" loading="lazy" data-item-index="${idx}"></button>`;
-  }).join('');
+  const kindLabel = isStickers ? 'Sticker' : 'GIF';
+  grid.innerHTML = `${statusNote}` + filtered.map((item, idx) =>
+    `<button type="button" onclick="selectDiscussionStickerOrGif('${escapeAttr(item.url)}', '${escapeAttr(item.label)}', '${kindLabel}', event)" class="discussion-sticker-item" title="${escapeAttr(item.label)}"><img src="${escapeAttr(item.url)}" alt="${escapeAttr(item.label)}" loading="lazy" data-item-index="${idx}"></button>`
+  ).join('');
 };
 
 window.selectDiscussionStickerOrGif = function(url, label, kind, event) {
@@ -1624,6 +1774,7 @@ window.openPostDiscussionModal = async function(postId) {
 
   renderDiscussionMessages(postId);
   await loadDiscussionMessagesForPost(postId);
+  fetchNetworkDiscussionMedia();
 };
 
 window.closePostDiscussionModal = function() {
@@ -2018,6 +2169,7 @@ async function handleScannedQrPayload(raw) {
 window.addEventListener('DOMContentLoaded', () => {
   pool = new NostrTools.SimplePool();
   bootPartnerCampaigns();
+  fetchNetworkDiscussionMedia();
   const toggle = document.getElementById('safeModeToggle');
   if (toggle) toggle.checked = safeMode;
   if (safeMode) loadNSFWModel();
@@ -2353,7 +2505,6 @@ async function fetchProfiles(pubkeys) {
 }
 function getProfilePicture(pubkey) { return profileCache.get(pubkey)?.picture || ''; }
 
-/* Explosão de partículas ao selecionar um emoji */
 function spawnEmojiParticleExplosion(sourceEl, emoji) {
   const rect = sourceEl?.getBoundingClientRect ? sourceEl.getBoundingClientRect() : null;
   const cx = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
@@ -2594,7 +2745,7 @@ function buildFbPostHtml(ev, p, options = {}) {
   const isPrioritized = prioritizeCreators.has(ev.pubkey);
   const isDismissed = dismissCreators.has(ev.pubkey);
   const followBtn = isMe ? '' : `<button type="button" data-follow-btn="${ev.pubkey}" onclick="toggleFollowFromPost('${ev.pubkey}', event)" class="fb-post-follow-btn ${isFollowing ? 'following' : ''}">${isFollowing ? 'Seguindo' : 'Seguir'}</button>`;
-  const menuHtml = isMe ? '' : `<div class="fb-post-menu" onclick="event.stopPropagation()"><button type="button" class="fb-post-menu-btn" onclick="togglePostMenu('${ev.id}', event)" title="Opções"><i class="fa-solid fa-ellipsis-vertical"></i></button><div id="post-menu-${ev.id}" class="fb-post-menu-dropdown"><button type="button" class="fb-post-menu-item" onclick="toggleFollowFromPost('${ev.pubkey}', event)"><i class="fa-solid ${isFollowing ? 'fa-user-check' : 'fa-user-plus'}"></i>${isFollowing ? 'Deixar de seguir' : 'Seguir'}</button><button type="button" class="fb-post-menu-item" onclick="prioritizeCreator('${ev.pubkey}', event)"><i class="fa-solid fa-arrow-up"></i>${isPrioritized ? 'Remover prioridade' : 'Priorizar criador'}</button><button type="button" class="fb-post-menu-item ${isDismissed ? '' : 'danger'}" onclick="dismissCreator('${ev.pubkey}', event)"><i class="fa-solid fa-eye-slash"></i>${isDismissed ? 'Parar de desprezar' : 'Desprezar criador'}</button></div></div>`;
+  const menuHtml = isMe ? '' : `<div class="fb-post-menu" onclick="event.stopPropagation()"><button type="button" class="fb-post-menu-btn" onclick="togglePostMenu('${ev.id}', event)" title="Opções"><i class="fa-solid fa-ellipsis-vertical"></i></button><div id="post-menu-${ev.id}" class="fb-post-menu-dropdown"><button type="button" class="fb-post-menu-item" onclick="toggleFollowFromPost('${ev.pubkey}', event)"><i class="fa-solid ${isFollowing ? 'fa-user-check' : 'fa-user-plus'}"></i>${isFollowing ? 'Deixar de seguir' : 'Seguir'}</button><button type="button" class="fb-post-menu-item" onclick="prioritizeCreator('${ev.pubkey}', event)"><i class="fa-solid ${isPrioritized ? 'fa-arrow-up' : 'fa-user-plus'}"></i>${isPrioritized ? 'Remover prioridade' : 'Priorizar criador'}</button><button type="button" class="fb-post-menu-item ${isDismissed ? '' : 'danger'}" onclick="dismissCreator('${ev.pubkey}', event)"><i class="fa-solid fa-eye-slash"></i>${isDismissed ? 'Parar de desprezar' : 'Desprezar criador'}</button></div></div>`;
   const followingBadge = isFollowing ? '<span>·</span><span class="text-secondary font-medium text-[12px]">Seguindo</span>' : '';
   const prioBadge = isPrioritized ? '<span>·</span><span class="text-amber-600 font-medium text-[12px]">Priorizado</span>' : '';
   const reactionsHtml = buildReactionsSectionHtml(ev.id, originUrl, inDiscussionModal);
