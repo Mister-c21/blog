@@ -19,7 +19,7 @@
 .safe-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);color:#fff;z-index:20;cursor:pointer;transition:opacity .25s ease}
 .safe-overlay.hidden-overlay{opacity:0;pointer-events:none}
 .safe-video-blocked{background:#1f2937;color:#fff;width:100%;min-height:180px;max-height:min(70vh,680px);aspect-ratio:16/9;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;gap:8px}
-.safe-link-disabled{color:#9ca3af!important;text-decoration:line-through!important;cursor-not-allowed;pointer-events:none}
+.safe-link-disabled{color:#9ca3af!important;text-decoration:line-through!important;cursor:not-allowed;pointer-events:none}
 .safe-link-reveal{color:#7c3aed;font-size:11px;font-weight:600;cursor:pointer;margin-left:6px;text-decoration:underline}
 #bottomNavbar{transition:transform .35s cubic-bezier(.4,0,.2,1),opacity .35s ease-in-out}
 #bottomNavbar.nav-hidden{transform:translateY(150%);opacity:0;pointer-events:none}
@@ -259,6 +259,133 @@
   padding:10px 12px;
   background:#ffffff;
   border-top:1px solid #e5e7eb;
+}
+
+/* GIFs e Stickers no Modal de Discussão */
+.discussion-sticker-btn{
+  width:36px;
+  height:36px;
+  border-radius:9999px;
+  border:1px solid #e5e7eb;
+  background:#f9fafb;
+  color:#7c3aed;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  flex-shrink:0;
+  transition:background-color .15s ease,border-color .15s ease,transform .15s ease;
+}
+.discussion-sticker-btn:hover,
+.discussion-sticker-btn.active{
+  background:#f5f3ff;
+  border-color:rgba(124,58,237,.45);
+}
+.discussion-sticker-btn:active{
+  transform:scale(.95);
+}
+.discussion-media-preview{
+  display:none;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:8px 12px;
+  background:#f5f3ff;
+  border-top:1px solid rgba(124,58,237,.18);
+  flex-shrink:0;
+}
+.discussion-media-preview.open{
+  display:flex;
+}
+.discussion-media-preview img{
+  height:54px;
+  width:auto;
+  max-width:110px;
+  object-fit:contain;
+  border-radius:8px;
+  background:#ffffff;
+  border:1px solid #e5e7eb;
+}
+.discussion-sticker-picker{
+  display:none;
+  flex-direction:column;
+  background:#ffffff;
+  border-top:1px solid #e5e7eb;
+  max-height:230px;
+  flex-shrink:0;
+}
+.discussion-sticker-picker.open{
+  display:flex;
+}
+.discussion-sticker-tabs{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:8px 12px;
+  border-bottom:1px solid #f3f4f6;
+}
+.discussion-sticker-tab-btn{
+  padding:4px 10px;
+  border-radius:9999px;
+  border:none;
+  background:#f3f4f6;
+  color:#4b5563;
+  font-size:11px;
+  font-weight:700;
+  cursor:pointer;
+}
+.discussion-sticker-tab-btn.active{
+  background:#7c3aed;
+  color:#ffffff;
+}
+.discussion-sticker-grid{
+  display:grid;
+  grid-template-columns:repeat(4, minmax(0, 1fr));
+  gap:8px;
+  padding:10px 12px;
+  overflow-y:auto;
+}
+@media (min-width: 640px){
+  .discussion-sticker-grid{
+    grid-template-columns:repeat(6, minmax(0, 1fr));
+  }
+}
+.discussion-sticker-item{
+  border:1px solid #e5e7eb;
+  background:#f9fafb;
+  border-radius:10px;
+  padding:6px;
+  cursor:pointer;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  aspect-ratio:1 / 1;
+  overflow:hidden;
+  transition:border-color .15s ease,transform .15s ease,background-color .15s ease;
+}
+.discussion-sticker-item:hover{
+  border-color:#7c3aed;
+  background:#f5f3ff;
+  transform:scale(1.03);
+}
+.discussion-sticker-item img{
+  width:100%;
+  height:100%;
+  object-fit:contain;
+}
+.discussion-msg-media-wrap{
+  margin-top:6px;
+  border-radius:10px;
+  overflow:hidden;
+  max-width:210px;
+  background:#ffffff;
+}
+.discussion-msg-media-wrap img{
+  display:block;
+  width:100%;
+  max-height:170px;
+  object-fit:contain;
 }
 @media (min-width: 768px){
   #postDiscussionModal{
@@ -724,7 +851,29 @@
   </div>
   <div id="discussionPinnedPost" class="discussion-pinned-post"></div>
   <div id="discussionChatMessages" class="discussion-chat-area"></div>
+  <div id="discussionStickerPicker" class="discussion-sticker-picker" role="region" aria-label="Escolher GIF ou sticker">
+    <div class="discussion-sticker-tabs">
+      <div class="flex items-center gap-1.5">
+        <button type="button" id="discussionTabGif" onclick="setDiscussionStickerTab('gifs')" class="discussion-sticker-tab-btn active">GIFs</button>
+        <button type="button" id="discussionTabSticker" onclick="setDiscussionStickerTab('stickers')" class="discussion-sticker-tab-btn">Stickers</button>
+      </div>
+      <input type="text" id="discussionStickerSearch" oninput="renderDiscussionStickerGrid()" placeholder="Filtrar..." class="text-[11px] px-2.5 py-1 bg-gray-50 border border-gray-200 rounded-full outline-none focus:border-secondary w-28 sm:w-36">
+    </div>
+    <div id="discussionStickerGrid" class="discussion-sticker-grid"></div>
+  </div>
+  <div id="discussionMediaPreview" class="discussion-media-preview">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <img id="discussionMediaPreviewImg" src="" alt="Prévia selecionada">
+      <span id="discussionMediaPreviewLabel" class="text-xs font-semibold text-gray-700 truncate"></span>
+    </div>
+    <button type="button" onclick="clearDiscussionSelectedMedia()" class="w-7 h-7 rounded-full bg-white border border-gray-200 text-gray-600 hover:text-gray-900 flex items-center justify-center flex-shrink-0" title="Remover mídia">
+      <i class="fa-solid fa-xmark text-xs"></i>
+    </button>
+  </div>
   <form onsubmit="submitDiscussionMessage(event)" class="discussion-input-bar">
+    <button type="button" id="discussionStickerGifBtn" onclick="toggleDiscussionStickerPicker(event)" class="discussion-sticker-btn" title="Adicionar GIF ou sticker">
+      <i class="fa-regular fa-face-laugh-wink text-sm"></i>
+    </button>
     <input type="text" id="discussionChatInput" placeholder="Escreva sua mensagem na discussão..." maxlength="1000" class="flex-1 text-xs px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-full outline-none focus:border-secondary">
     <button type="submit" id="discussionSendBtn" class="px-4 py-2.5 bg-secondary text-white text-xs font-semibold rounded-full hover:opacity-95 transition flex items-center gap-1.5 flex-shrink-0">
       <i class="fa-solid fa-paper-plane text-[11px]"></i>
@@ -905,10 +1054,31 @@ let selectedVisibilityTag = 'publico';
 let postCreationMode = 'normal';
 let selectedSpecialPostOption = null;
 
-/* Estado do Modal de Discussão */
+/* Estado do Modal de Discussão + GIFs/Stickers */
 let activeDiscussionPostId = null;
 let discussionMessagesCache = new Map(); // postId -> Array<Event>
 let discussionSubscription = null;
+let discussionStickerPickerOpen = false;
+let discussionStickerTab = 'gifs';
+let selectedDiscussionMedia = null; // { url, label, kind }
+
+const DISCUSSION_GIF_ITEMS = [
+  { label: 'Risada', tags: 'risada rindo lol haha', url: 'https://media.giphy.com/media/10JhviFuU2gWD6/giphy.gif' },
+  { label: 'Aplausos', tags: 'aplausos palmas parabens clap', url: 'https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif' },
+  { label: 'Chocado', tags: 'chocado uau surpresa wow', url: 'https://media.giphy.com/media/5VKbvrjxpVJCM/giphy.gif' },
+  { label: 'Fogo', tags: 'fogo top mandou bem fire', url: 'https://media.giphy.com/media/26AHONQ79FdWZhAI0/giphy.gif' },
+  { label: 'Joinha', tags: 'joinha ok beleza thumbs up', url: 'https://media.giphy.com/media/XreQmk7ETCak0/giphy.gif' },
+  { label: 'Pensando', tags: 'pensando duvida hmm think', url: 'https://media.giphy.com/media/a5viI92PAF89q/giphy.gif' }
+];
+
+const DISCUSSION_STICKER_ITEMS = [
+  { label: 'Coração Roxo', tags: 'coracao amor love roxo', url: 'https://em-content.zobj.net/source/apple/391/purple-heart_1f49c.png' },
+  { label: 'Fogo', tags: 'fogo fire hype', url: 'https://em-content.zobj.net/source/apple/391/fire_1f525.png' },
+  { label: 'Choro de Rir', tags: 'rir risada haha lol', url: 'https://em-content.zobj.net/source/apple/391/face-with-tears-of-joy_1f602.png' },
+  { label: 'Palmas', tags: 'palmas aplausos clap', url: 'https://em-content.zobj.net/source/apple/391/clapping-hands_1f44f.png' },
+  { label: 'Estrela', tags: 'estrela top star', url: 'https://em-content.zobj.net/source/apple/391/glowing-star_1f31f.png' },
+  { label: 'Olhos', tags: 'olhos olhando atencao', url: 'https://em-content.zobj.net/source/apple/391/eyes_1f440.png' }
+];
 
 /* Reações com emojis em menu flutuante */
 const REACTION_EMOJIS = ['😂', '❤️', '🔥', '😮', '😢', '👏'];
@@ -1290,7 +1460,99 @@ window.selectParaVoceSubfeed = function(subfeed, event) {
   renderFeeds();
 };
 
-/* Posicionamento e controle do Modal de Discussão */
+/* Posicionamento, GIFs/Stickers e controle do Modal de Discussão */
+function setDiscussionStickerPickerState(open) {
+  discussionStickerPickerOpen = !!open;
+  const picker = document.getElementById('discussionStickerPicker');
+  const btn = document.getElementById('discussionStickerGifBtn');
+  if (picker) picker.classList.toggle('open', discussionStickerPickerOpen);
+  if (btn) btn.classList.toggle('active', discussionStickerPickerOpen);
+  if (discussionStickerPickerOpen) {
+    renderDiscussionStickerGrid();
+  }
+}
+
+window.toggleDiscussionStickerPicker = function(event) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  setDiscussionStickerPickerState(!discussionStickerPickerOpen);
+};
+
+window.setDiscussionStickerTab = function(tab) {
+  discussionStickerTab = tab === 'stickers' ? 'stickers' : 'gifs';
+  document.getElementById('discussionTabGif')?.classList.toggle('active', discussionStickerTab === 'gifs');
+  document.getElementById('discussionTabSticker')?.classList.toggle('active', discussionStickerTab === 'stickers');
+  renderDiscussionStickerGrid();
+};
+
+window.renderDiscussionStickerGrid = function() {
+  const grid = document.getElementById('discussionStickerGrid');
+  if (!grid) return;
+  const query = (document.getElementById('discussionStickerSearch')?.value || '').trim().toLowerCase();
+  const source = discussionStickerTab === 'stickers' ? DISCUSSION_STICKER_ITEMS : DISCUSSION_GIF_ITEMS;
+  const filtered = query
+    ? source.filter(item => `${item.label} ${item.tags}`.toLowerCase().includes(query))
+    : source;
+
+  if (!filtered.length) {
+    grid.innerHTML = `<div class="col-span-full text-center text-[11px] text-gray-400 py-4">Nenhum item encontrado.</div>`;
+    return;
+  }
+
+  grid.innerHTML = filtered.map((item, idx) => {
+    const kindLabel = discussionStickerTab === 'stickers' ? 'Sticker' : 'GIF';
+    return `<button type="button" onclick="selectDiscussionStickerOrGif('${escapeAttr(item.url)}', '${escapeAttr(item.label)}', '${kindLabel}', event)" class="discussion-sticker-item" title="${escapeAttr(item.label)}"><img src="${escapeAttr(item.url)}" alt="${escapeAttr(item.label)}" loading="lazy" data-item-index="${idx}"></button>`;
+  }).join('');
+};
+
+window.selectDiscussionStickerOrGif = function(url, label, kind, event) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  if (!url) return;
+  selectedDiscussionMedia = {
+    url,
+    label: label || kind || 'Mídia',
+    kind: kind || 'GIF'
+  };
+  const preview = document.getElementById('discussionMediaPreview');
+  const img = document.getElementById('discussionMediaPreviewImg');
+  const lbl = document.getElementById('discussionMediaPreviewLabel');
+  if (img) {
+    img.src = url;
+    img.alt = selectedDiscussionMedia.label;
+    img.classList.toggle('safe-blur', !!safeMode);
+  }
+  if (lbl) lbl.textContent = `${selectedDiscussionMedia.kind}: ${selectedDiscussionMedia.label}`;
+  if (preview) preview.classList.add('open');
+  setDiscussionStickerPickerState(false);
+};
+
+window.clearDiscussionSelectedMedia = function() {
+  selectedDiscussionMedia = null;
+  const preview = document.getElementById('discussionMediaPreview');
+  const img = document.getElementById('discussionMediaPreviewImg');
+  const lbl = document.getElementById('discussionMediaPreviewLabel');
+  if (img) { img.src = ''; img.classList.remove('safe-blur'); }
+  if (lbl) lbl.textContent = '';
+  if (preview) preview.classList.remove('open');
+};
+
+function getDiscussionMessageMediaUrl(msg) {
+  if (!msg) return '';
+  if (Array.isArray(msg.tags)) {
+    const mediaTag = msg.tags.find(t => (t[0] === 'image' || t[0] === 'r' || t[0] === 'url') && t[1] && /^https?:\/\//i.test(t[1]));
+    if (mediaTag?.[1]) return String(mediaTag[1]).trim();
+  }
+  const match = String(msg.content || '').match(/https?:\/\/[^\s]+\.(?:gif|png|jpe?g|webp)(\?[^\s]*)?/i);
+  return match ? match[0] : '';
+}
+
+function getDiscussionMessageTextWithoutMedia(msg, mediaUrl) {
+  let text = String(msg?.content || '');
+  if (mediaUrl) {
+    text = text.split(mediaUrl).join('');
+  }
+  return text.trim();
+}
+
 function positionPostDiscussionModal() {
   const modal = document.getElementById('postDiscussionModal');
   if (!modal || !modal.classList.contains('open')) return;
@@ -1341,6 +1603,7 @@ window.openPostDiscussionModal = async function(postId) {
   closeAllPostMenus();
   closeEmojiReactionPopup();
   closeParaVoceDropdown();
+  setDiscussionStickerPickerState(false);
 
   activeDiscussionPostId = postId;
   const modal = document.getElementById('postDiscussionModal');
@@ -1364,6 +1627,8 @@ window.openPostDiscussionModal = async function(postId) {
 };
 
 window.closePostDiscussionModal = function() {
+  setDiscussionStickerPickerState(false);
+  clearDiscussionSelectedMedia();
   const modal = document.getElementById('postDiscussionModal');
   if (modal) modal.classList.remove('open');
   activeDiscussionPostId = null;
@@ -1434,6 +1699,13 @@ function renderDiscussionMessages(postId, scrollToBottom = true) {
       ? `<img src="${escapeHtml(pic)}" alt="" onerror="this.style.display='none'">`
       : `<i class="fa-solid fa-user"></i>`;
     const timeStr = new Date((msg.created_at || 0) * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const mediaUrl = getDiscussionMessageMediaUrl(msg);
+    const textPart = getDiscussionMessageTextWithoutMedia(msg, mediaUrl);
+    const textHtml = textPart ? `<div>${linkifyAndEscape(textPart)}</div>` : '';
+    const mediaHtml = mediaUrl
+      ? `<div class="discussion-msg-media-wrap ${safeMode ? 'safe-media-wrapper' : ''}" ${safeMode ? 'onclick="revealImage(this)"' : ''}><img src="${escapeHtml(mediaUrl)}" class="${safeMode ? 'safe-blur' : ''}" alt="GIF ou sticker" loading="lazy" onerror="this.closest('.discussion-msg-media-wrap')?.remove()">${safeMode ? '<div class="safe-overlay"><span class="text-[11px] font-semibold">Revelar</span></div>' : ''}</div>`
+      : '';
+
     return `<div class="discussion-msg-row ${isMine ? 'mine' : ''}">
       <div class="discussion-msg-avatar" onclick="openUserProfileModal('${msg.pubkey}')">${avatarHtml}</div>
       <div class="min-w-0">
@@ -1442,7 +1714,7 @@ function renderDiscussionMessages(postId, scrollToBottom = true) {
           <span>·</span>
           <span>${timeStr}</span>
         </div>
-        <div class="discussion-msg-bubble">${linkifyAndEscape(msg.content || '')}</div>
+        <div class="discussion-msg-bubble">${textHtml}${mediaHtml}</div>
       </div>
     </div>`;
   }).join('');
@@ -1463,7 +1735,8 @@ window.submitDiscussionMessage = async function(event) {
 
   const input = document.getElementById('discussionChatInput');
   const text = (input?.value || '').trim();
-  if (!text) return;
+  const mediaUrl = selectedDiscussionMedia?.url || '';
+  if (!text && !mediaUrl) return;
 
   const targetPost = cachedEvents.find(x => x.id === activeDiscussionPostId);
   const tags = [
@@ -1471,7 +1744,15 @@ window.submitDiscussionMessage = async function(event) {
     ['t', DISCUSSION_REPLY_TAG],
     ['client', 'LorePlay']
   ];
+  if (mediaUrl) {
+    tags.push(['image', mediaUrl]);
+    tags.push(['t', selectedDiscussionMedia.kind === 'Sticker' ? 'sticker' : 'gif']);
+  }
   if (targetPost?.pubkey) tags.push(['p', targetPost.pubkey]);
+
+  const contentParts = [];
+  if (text) contentParts.push(text);
+  if (mediaUrl) contentParts.push(mediaUrl);
 
   const sendBtn = document.getElementById('discussionSendBtn');
   if (sendBtn) sendBtn.disabled = true;
@@ -1481,13 +1762,17 @@ window.submitDiscussionMessage = async function(event) {
       kind: 1,
       created_at: Math.floor(Date.now() / 1000),
       tags,
-      content: text
+      content: contentParts.join('\n')
     }, currentUserData.privateKey);
 
     if (input) input.value = '';
+    clearDiscussionSelectedMedia();
+    setDiscussionStickerPickerState(false);
+
     const list = discussionMessagesCache.get(activeDiscussionPostId) || [];
     if (!list.some(m => m.id === signedEvent.id)) {
       list.push(signedEvent);
+      list.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
       discussionMessagesCache.set(activeDiscussionPostId, list);
       renderDiscussionMessages(activeDiscussionPostId, true);
     }
@@ -1780,6 +2065,9 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     if (!e.target.closest('#paraVoceWrapper') && !e.target.closest('#paraVoceDropdownMenu')) {
       closeParaVoceDropdown();
+    }
+    if (!e.target.closest('#discussionStickerPicker') && !e.target.closest('#discussionStickerGifBtn')) {
+      setDiscussionStickerPickerState(false);
     }
   });
   window.addEventListener('resize', () => {
