@@ -191,6 +191,9 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 .emoji-trigger-btn{background:none;border:none!important;width:auto!important;height:auto!important;border-radius:0!important;color:var(--text-muted);font-size:19px;cursor:pointer;padding:4px 6px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .emoji-trigger-btn:hover{color:var(--secondary-color)}
 .emoji-trigger-btn:disabled{opacity:.4;pointer-events:none}
+.sticker-gif-trigger-btn{background:none;border:none!important;width:auto!important;height:auto!important;border-radius:0!important;color:var(--text-muted);font-size:19px;cursor:pointer;padding:4px 6px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.sticker-gif-trigger-btn:hover{color:var(--secondary-color)}
+.sticker-gif-trigger-btn:disabled{opacity:.4;pointer-events:none}
 .device-emoji-picker{display:none;position:absolute;bottom:68px;right:16px;width:min(340px,calc(100vw - 32px));max-height:250px;background:var(--primary-bg);border:1px solid var(--border-color);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.15);z-index:35;flex-direction:column;overflow:hidden}
 .device-emoji-picker.show{display:flex}
 .device-emoji-picker-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border-color);font-size:12px;font-weight:600;color:var(--text-muted);background:var(--gray-bg)}
@@ -405,6 +408,7 @@ body{background:var(--light-violet);display:flex;justify-content:center;align-it
 </div>
 <input type="file" id="nostrFileInput" style="display:none" onchange="handleNostrFileSelected(event)">
 <input type="text" id="messageInput" placeholder="Digite uma mensagem..." autocomplete="off">
+<button type="button" class="sticker-gif-trigger-btn" id="stickerGifBtn" title="Stickers e GIFs"><i class="fa-solid fa-note-sticky"></i></button>
 <button type="button" class="emoji-trigger-btn" id="emojiPickerBtn" title="Emojis"><i class="fa-regular fa-face-smile"></i></button>
 <button id="sendBtn" type="button"><i class="fa-solid fa-paper-plane"></i></button>
 </div>
@@ -570,7 +574,7 @@ const presenceMap=new Map(),seenMessageIds=new Set(),pendingNostrEmojiLookups=ne
 let storyQueue=[],storyUserIndex=0,storySlideIndex=0,storyProgressTimer=null,storyProgressStart=0,storyPaused=false,storyActiveVideo=null,contactQrScanStream=null,contactQrScanRaf=null,notesMap=new Map(),viewingNotePubkey=null,listMode='story',pendingNoteMusic=null,noteMusicSearchTimeout=null,activeNotePreviewAudio=null,activeNoteViewerAudio=null,noteMusicCurrentPlaylist='pop hits',momentsMap=new Map(),customNetworkEmojis=[];
 let selectedMsgIndex=null,editingMsgIndex=null;
 const NOTE_PLAYLISTS={'pop hits':'Pop','top hits brasil':'Brasil','rock classics':'Rock','hip hop hits':'Hip-Hop','sertanejo universitario':'Sertanejo','lofi chill':'Lo-fi','electronic dance':'EDM','mpb brazilian':'MPB'};
-const appContainer=document.getElementById('appContainer'),chatListEl=document.getElementById('chatList'),messagesContainer=document.getElementById('messagesContainer'),activeName=document.getElementById('activeName'),activeAvatar=document.getElementById('activeAvatar'),activeStatus=document.getElementById('activeStatus'),messageInput=document.getElementById('messageInput'),sendBtn=document.getElementById('sendBtn'),backBtn=document.getElementById('backBtn'),searchInput=document.getElementById('searchInput'),searchClearBtn=document.getElementById('searchClearBtn'),ellipsisBtn=document.getElementById('ellipsisBtn'),dropdownMenu=document.getElementById('dropdownMenu'),attachBtn=document.getElementById('attachBtn'),attachmentMenu=document.getElementById('attachmentMenu'),emojiPickerBtn=document.getElementById('emojiPickerBtn'),deviceEmojiPicker=document.getElementById('deviceEmojiPicker'),deviceEmojiGrid=document.getElementById('deviceEmojiGrid'),messageActionBar=document.getElementById('messageActionBar'),editMsgActBtn=document.getElementById('editMsgActBtn'),editingBanner=document.getElementById('editingBanner'),editingBannerText=document.getElementById('editingBannerText');
+const appContainer=document.getElementById('appContainer'),chatListEl=document.getElementById('chatList'),messagesContainer=document.getElementById('messagesContainer'),activeName=document.getElementById('activeName'),activeAvatar=document.getElementById('activeAvatar'),activeStatus=document.getElementById('activeStatus'),messageInput=document.getElementById('messageInput'),sendBtn=document.getElementById('sendBtn'),backBtn=document.getElementById('backBtn'),searchInput=document.getElementById('searchInput'),searchClearBtn=document.getElementById('searchClearBtn'),ellipsisBtn=document.getElementById('ellipsisBtn'),dropdownMenu=document.getElementById('dropdownMenu'),attachBtn=document.getElementById('attachBtn'),attachmentMenu=document.getElementById('attachmentMenu'),stickerGifBtn=document.getElementById('stickerGifBtn'),emojiPickerBtn=document.getElementById('emojiPickerBtn'),deviceEmojiPicker=document.getElementById('deviceEmojiPicker'),deviceEmojiGrid=document.getElementById('deviceEmojiGrid'),messageActionBar=document.getElementById('messageActionBar'),editMsgActBtn=document.getElementById('editMsgActBtn'),editingBanner=document.getElementById('editingBanner'),editingBannerText=document.getElementById('editingBannerText');
 
 /* ===== CONTROLE DE ÁUDIO DOS GIFs ===== */
 let currentlyUnmutedGif = null;
@@ -1073,6 +1077,7 @@ function setInputLocked(locked){
   messageInput.disabled=locked;
   sendBtn.disabled=locked;
   if(emojiPickerBtn)emojiPickerBtn.disabled=locked;
+  if(stickerGifBtn)stickerGifBtn.disabled=locked;
   if(locked){closeDeviceEmojiPicker();cancelEditingMessage()}
   attachBtn.style.pointerEvents=locked?'none':'auto';
   attachBtn.style.opacity=locked?'0.4':'1';
@@ -1198,6 +1203,17 @@ function openDeviceEmojiPicker(){
 function closeDeviceEmojiPicker(){
   deviceEmojiPicker?.classList.remove('show');
 }
+
+stickerGifBtn?.addEventListener('click',e=>{
+  e.stopPropagation();
+  dropdownMenu.classList.remove('show');
+  attachmentMenu.classList.remove('show');
+  closeDeviceEmojiPicker();
+  clearMessageSelection();
+  const chat=chatsData.find(c=>c.id===currentChatId);
+  if(!canMessageChat(chat))return;
+  openIgMediaModal('sticker');
+});
 
 emojiPickerBtn?.addEventListener('click',e=>{
   e.stopPropagation();
