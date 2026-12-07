@@ -130,14 +130,20 @@
 .discussion-msg-author:hover{text-decoration:underline;color:#7c3aed}
 .discussion-input-bar{flex-shrink:0;display:flex;align-items:center;gap:8px;padding:10px 12px;background:#ffffff;border-top:1px solid #e5e7eb}
 .discussion-input-wrap{position:relative;flex:1;display:flex;align-items:center;gap:6px;min-width:0}
-.discussion-msg-media{margin-top:6px;border-radius:10px;overflow:hidden;max-width:220px}
-.discussion-msg-media img,.discussion-msg-media video{display:block;width:100%;height:auto;max-height:180px;object-fit:contain;background:#111}
+.discussion-msg-media{margin-top:6px;border-radius:10px;overflow:hidden;max-width:220px;position:relative}
+.discussion-msg-media img{display:block;width:100%;height:auto;max-height:180px;object-fit:contain;background:#111}
 .discussion-sticker-btn{width:36px;height:36px;border-radius:9999px;border:1px solid #e5e7eb;background:#f9fafb;color:#7c3aed;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;transition:background .15s,border-color .15s}
 .discussion-sticker-btn:hover{background:#f5f3ff;border-color:rgba(124,58,237,.4)}
 .discussion-msg-actions{display:flex;gap:4px;margin-top:4px;opacity:.85}
 .discussion-msg-row.mine .discussion-msg-actions{justify-content:flex-end}
 .discussion-msg-delete-btn{font-size:10px;color:#9ca3af;background:transparent;border:none;cursor:pointer;padding:2px 6px;border-radius:6px;font-weight:600}
 .discussion-msg-delete-btn:hover{color:#e41e3f;background:#fef2f2}
+/* Controle de áudio dos GIFs (mesmo padrão do chat) */
+.gif-audio-btn{position:absolute;bottom:8px;right:8px;width:30px;height:30px;border-radius:50%;border:none;background:rgba(0,0,0,.65);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:12px;z-index:2}
+.discussion-msg-media video.message-gif-video,
+video.message-gif-video{max-width:100%;max-height:180px;border-radius:10px;display:block;background:#111;cursor:pointer;outline:none;width:100%}
+video.message-gif-video::-webkit-media-controls{display:none!important}
+#discussionIgModal .ig-media-item video::-webkit-media-controls{display:none!important}
 #discussionIgModal.modal-overlay-ig{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:90;justify-content:center;align-items:flex-end}
 #discussionIgModal.modal-overlay-ig.show{display:flex}
 #discussionIgModal .ig-modal-card{background:#1f1f1f;color:#e9edef;height:min(78vh,78dvh);max-height:min(78vh,78dvh);border-radius:16px 16px 0 0;display:flex;flex-direction:column;overflow:hidden;width:100%;max-width:460px}
@@ -568,6 +574,7 @@ try {
 const CUSTOM_MEDIA_KIND = 30078;
 let discussionIgCurrentType = 'gif';
 let discussionIgSearchTimeout = null;
+let currentlyUnmutedGif = null;
 
 let safeMode = localStorage.getItem('safeMode') !== 'false';
 let nsfwModel = null, modelLoadingPromise = null;
@@ -645,6 +652,82 @@ window.deleteDiscussionMessage = async function(msgId, event) {
   renderDiscussionMessages(activeDiscussionPostId, false);
 };
 
+/* ===== Áudio de GIFs (mesmo comportamento do chat) ===== */
+function muteAllMessageGifs() {
+  document.querySelectorAll('video.message-gif-video').forEach(v => {
+    v.muted = true;
+    v.classList.remove('unmuted');
+    const btn = v.parentElement?.querySelector('.gif-audio-btn');
+    if (btn) btn.innerHTML = '<i class="fa-solid fa-volume-xmark"></i>';
+  });
+  currentlyUnmutedGif = null;
+}
+function attachGifMuteToggle(video) {
+  if (!video || video.dataset.muteBound) return;
+  video.dataset.muteBound = '1';
+  video.muted = true;
+  video.controls = false;
+  video.disablePictureInPicture = true;
+  video.setAttribute('controlsList', 'nodownload nofullscreen noremoteplayback');
+  video.addEventListener('click', e => {
+    e.stopPropagation();
+    if (currentlyUnmutedGif && currentlyUnmutedGif !== video) {
+      currentlyUnmutedGif.muted = true;
+      currentlyUnmutedGif.classList.remove('unmuted');
+      const otherBtn = currentlyUnmutedGif.parentElement?.querySelector('.gif-audio-btn');
+      if (otherBtn) otherBtn.innerHTML = '<i class="fa-solid fa-volume-xmark"></i>';
+    }
+    video.muted = !video.muted;
+    const btn = video.parentElement?.querySelector('.gif-audio-btn');
+    if (video.muted) {
+      video.classList.remove('unmuted');
+      currentlyUnmutedGif = null;
+    } else {
+      video.classList.add('unmuted');
+      currentlyUnmutedGif = video;
+      video.play().catch(() => {});
+    }
+    if (btn) btn.innerHTML = video.muted ? '<i class="fa-solid fa-volume-xmark"></i>' : '<i class="fa-solid fa-volume-high"></i>';
+  });
+}
+function bindGifAudioButton(wrap, video) {
+  if (!wrap || !video) return;
+  const btn = wrap.querySelector('.gif-audio-btn');
+  if (!btn || btn.dataset.audioBtnBound) return;
+  btn.dataset.audioBtnBound = '1';
+  const syncIcon = () => {
+    btn.innerHTML = video.muted ? '<i class="fa-solid fa-volume-xmark"></i>' : '<i class="fa-solid fa-volume-high"></i>';
+  };
+  syncIcon();
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    if (currentlyUnmutedGif && currentlyUnmutedGif !== video) {
+      currentlyUnmutedGif.muted = true;
+      currentlyUnmutedGif.classList.remove('unmuted');
+      const otherBtn = currentlyUnmutedGif.parentElement?.querySelector('.gif-audio-btn');
+      if (otherBtn) otherBtn.innerHTML = '<i class="fa-solid fa-volume-xmark"></i>';
+    }
+    video.muted = !video.muted;
+    if (video.muted) {
+      video.classList.remove('unmuted');
+      currentlyUnmutedGif = null;
+    } else {
+      video.classList.add('unmuted');
+      currentlyUnmutedGif = video;
+      video.play().catch(() => {});
+    }
+    syncIcon();
+  });
+}
+function bindAllDiscussionGifAudio(root) {
+  const scope = root || document;
+  scope.querySelectorAll('.discussion-msg-media video.message-gif-video').forEach(v => {
+    const wrap = v.closest('.discussion-msg-media') || v.parentElement;
+    attachGifMuteToggle(v);
+    if (wrap) bindGifAudioButton(wrap, v);
+  });
+}
+
 function buildDiscussionMediaPayload(type, data) { return JSON.stringify({ lore: 1, type, ...data }); }
 function tryParseDiscussionMediaPayload(text) {
   try { const o = JSON.parse(text); if (o && o.lore === 1 && o.type) return o; } catch {}
@@ -670,7 +753,19 @@ function buildDiscussionMediaHtml(media) {
     if (media.emoji) return `<div style="font-size:42px;line-height:1;padding:4px 0">${escapeHtml(media.emoji)}</div>`;
     if (!media.url) return '';
     const isVideo = media.mediaFormat === 'video' || /\.(mp4|webm|mov)(\?|$)/i.test(media.url);
-    if (isVideo) return `<div class="discussion-msg-media"><video src="${escapeHtml(media.url)}" muted loop playsinline autoplay></video></div>`;
+    if (isVideo) {
+      const audioBtn = media.type === 'gif'
+        ? `<button type="button" class="gif-audio-btn" title="Ativar/desativar áudio"><i class="fa-solid fa-volume-xmark"></i></button>`
+        : '';
+      return `<div class="discussion-msg-media" style="position:relative">
+        <video class="message-gif-video"
+               src="${escapeHtml(media.url)}"
+               muted loop playsinline autoplay
+               disablePictureInPicture
+               controlsList="nodownload nofullscreen noremoteplayback"></video>
+        ${audioBtn}
+      </div>`;
+    }
     return `<div class="discussion-msg-media"><img src="${escapeHtml(media.url)}" alt="${media.type === 'gif' ? 'GIF' : 'Sticker'}" loading="lazy"></div>`;
   }
   return '';
@@ -1030,6 +1125,7 @@ window.openPostDiscussionModal = async function(postId) {
   await loadDiscussionMessagesForPost(postId);
 };
 window.closePostDiscussionModal = function() {
+  muteAllMessageGifs();
   document.getElementById('postDiscussionModal')?.classList.remove('open');
   activeDiscussionPostId = null;
   closeDiscussionIgModal();
@@ -1097,6 +1193,7 @@ function renderDiscussionMessages(postId, scrollToBottom = true) {
     </div>`;
   }).join('');
   if (scrollToBottom) container.scrollTop = container.scrollHeight;
+  setTimeout(() => bindAllDiscussionGifAudio(container), 0);
 }
 
 function escapeHtml(text) {
