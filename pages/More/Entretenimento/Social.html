@@ -319,7 +319,6 @@ video.message-gif-video::-webkit-media-controls{display:none!important}
 <div id="especialPostOptionsContainer" class="px-4 pb-3 hidden">
 <div class="special-post-options-list" role="group">
 <button type="button" data-special-option="interativos" onclick="selectSpecialPostOption('interativos')" class="special-post-horizontal-btn"><span class="special-post-horizontal-btn-left"><span class="special-post-horizontal-btn-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></span><span>interativos</span></span><i class="fa-solid fa-chevron-right text-[10px]"></i></button>
-<button type="button" data-special-option="prelistes" onclick="selectSpecialPostOption('prelistes')" class="special-post-horizontal-btn"><span class="special-post-horizontal-btn-left"><span class="special-post-horizontal-btn-icon"><i class="fa-solid fa-list-check"></i></span><span>prelistes</span></span><i class="fa-solid fa-chevron-right text-[10px]"></i></button>
 <button type="button" data-special-option="galeria" onclick="selectSpecialPostOption('galeria')" class="special-post-horizontal-btn"><span class="special-post-horizontal-btn-left"><span class="special-post-horizontal-btn-icon"><i class="fa-solid fa-images"></i></span><span>galeria</span></span><i class="fa-solid fa-chevron-right text-[10px]"></i></button>
 <button type="button" data-special-option="shop" onclick="selectSpecialPostOption('shop')" class="special-post-horizontal-btn"><span class="special-post-horizontal-btn-left"><span class="special-post-horizontal-btn-icon"><i class="fa-solid fa-bag-shopping"></i></span><span>shop</span></span><i class="fa-solid fa-chevron-right text-[10px]"></i></button>
 </div>
@@ -551,7 +550,7 @@ let qrLoginEphemeralSk = null, qrLoginEphemeralPk = null, qrLoginChallenge = nul
 const PARTNER_EVERY = 5;
 let partnerCampaigns = [], partnerCursor = 0;
 const LEVEL_ORDER = { diamante: 4, ouro: 3, plata: 2, bronze: 1 };
-const SPECIAL_POST_OPTIONS = ['interativos', 'prelistes', 'galeria', 'shop'];
+const SPECIAL_POST_OPTIONS = ['interativos', 'galeria', 'shop'];
 const PAGE_ORIGIN_TAG = 'loresocial-page-post';
 const DISCUSSION_REPLY_TAG = 'loresocial-post-discussion';
 const VISIBILITY_TAGS = { 'publico': 'Público', 'amigos': 'Amigos', 'so-seguidores': 'Só seguidores' };
@@ -1762,23 +1761,34 @@ async function fetchEmojiReactionsForPosts(postIds) {
   if (!pool || !postIds.length) return;
   try {
     const reactions = await pool.querySync(RELAYS, { kinds: [7], '#e': postIds });
+    const latestByPostAndUser = new Map();
     const myByPost = new Map();
     (reactions || []).forEach(rx => {
+      if (isDeletedEvent(rx)) return;
       const eTag = rx.tags.find(t => t[0] === 'e');
       if (!eTag?.[1]) return;
       const postId = eTag[1];
       const rawContent = String(rx.content || '').trim();
       const emoji = REACTION_EMOJIS.includes(rawContent) ? rawContent : '';
-      if (!emoji) return;
+      if (!emoji || !rx.pubkey) return;
+      const pk = rx.pubkey.toLowerCase();
+      const key = `${postId}::${pk}`;
+      const prev = latestByPostAndUser.get(key);
+      if (!prev || (rx.created_at || 0) >= (prev.created_at || 0)) {
+        latestByPostAndUser.set(key, { postId, pubkey: pk, emoji, eventId: rx.id, created_at: rx.created_at || 0 });
+      }
+      if (currentUserData.pubkey && pk === currentUserData.pubkey.toLowerCase()) {
+        if (!myByPost.has(postId)) myByPost.set(postId, []);
+        myByPost.get(postId).push({ emoji, eventId: rx.id, created_at: rx.created_at || 0 });
+      }
+    });
+    postIds.forEach(pid => postEmojiCountsCache.set(pid, new Map()));
+    latestByPostAndUser.forEach(({ postId, pubkey, emoji }) => {
       let postMap = postEmojiCountsCache.get(postId);
       if (!postMap) { postMap = new Map(); postEmojiCountsCache.set(postId, postMap); }
       let pubSet = postMap.get(emoji);
       if (!pubSet) { pubSet = new Set(); postMap.set(emoji, pubSet); }
-      pubSet.add(rx.pubkey);
-      if (currentUserData.pubkey && rx.pubkey.toLowerCase() === currentUserData.pubkey.toLowerCase()) {
-        if (!myByPost.has(postId)) myByPost.set(postId, []);
-        myByPost.get(postId).push({ emoji, eventId: rx.id, created_at: rx.created_at || 0 });
-      }
+      pubSet.add(pubkey);
     });
     myByPost.forEach((list, postId) => {
       list.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
@@ -1797,17 +1807,18 @@ window.reactWithEmoji = async function(postId, emoji, btnEl) {
     openAuthModal();
     return;
   }
+  const userPk = (currentUserData.pubkey || '').toLowerCase();
   spawnEmojiParticleExplosion(btnEl, emoji);
   let postMap = postEmojiCountsCache.get(postId);
   if (!postMap) { postMap = new Map(); postEmojiCountsCache.set(postId, postMap); }
+  REACTION_EMOJIS.forEach(em => postMap.get(em)?.delete(userPk));
+
   let mineSet = userEmojiReactionsCache.get(postId);
   if (!mineSet) { mineSet = new Set(); userEmojiReactionsCache.set(postId, mineSet); }
   const current = userReactionEventByPost.get(postId) || null;
   const currentEmoji = current?.emoji || (mineSet.size ? [...mineSet][0] : null);
 
   if (currentEmoji === emoji) {
-    const pubSet = postMap.get(emoji);
-    if (pubSet) pubSet.delete(currentUserData.pubkey);
     mineSet.clear();
     userEmojiReactionsCache.set(postId, mineSet);
     userReactionEventByPost.delete(postId);
@@ -1819,13 +1830,8 @@ window.reactWithEmoji = async function(postId, emoji, btnEl) {
     return;
   }
 
-  if (currentEmoji && currentEmoji !== emoji) {
-    const oldSet = postMap.get(currentEmoji);
-    if (oldSet) oldSet.delete(currentUserData.pubkey);
-    mineSet.delete(currentEmoji);
-    if (current?.eventId) {
-      try { await publishDeletionEvent(current.eventId, 'reaction replaced'); } catch (e) { console.warn(e); }
-    }
+  if (current?.eventId) {
+    try { await publishDeletionEvent(current.eventId, 'reaction replaced'); } catch (e) { console.warn(e); }
   }
 
   mineSet.clear();
@@ -1833,7 +1839,7 @@ window.reactWithEmoji = async function(postId, emoji, btnEl) {
   userEmojiReactionsCache.set(postId, mineSet);
   let pubSet = postMap.get(emoji);
   if (!pubSet) { pubSet = new Set(); postMap.set(emoji, pubSet); }
-  pubSet.add(currentUserData.pubkey);
+  pubSet.add(userPk);
   updatePostReactionUI(postId);
   closeEmojiReactionPopup();
 
