@@ -281,7 +281,6 @@
     </div>
 </main>
 
-<!-- Modal simplificado: apenas nome e imagem de capa (sem vídeos/episódios) -->
 <div id="creationModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-sm p-0 sm:p-4" onclick="closeModalOnBackdrop(event,'creationModal')">
     <div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 max-h-[90vh] flex flex-col" onclick="event.stopPropagation()">
         <div class="flex items-center justify-between pb-3 mb-4 border-b">
@@ -469,19 +468,87 @@ async function fetchJsonSafe(url){
     try{const res=await fetch(url);if(!res.ok)return null;return await res.json()}catch(_){return null}
 }
 
+function normalizeSearchTitle(raw){
+    return String(raw||'')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g,'')
+        .replace(/\b(dublado|legendado|dual\s*audio|4k|1080p|720p|web-?dl|bluray|hd)\b/gi,' ')
+        .replace(/[^\w\s:.-]+/g,' ')
+        .replace(/\s+/g,' ')
+        .trim();
+}
+
+function buildTitleCandidates(raw){
+    const base=String(raw||'').trim();
+    const set=new Set();
+    const add=v=>{const s=String(v||'').trim();if(s.length>=2)set.add(s)};
+    add(base);
+    const noSub=base.split(/[:\-–—|]/)[0].trim();
+    add(noSub);
+    const norm=normalizeSearchTitle(base);
+    add(norm);
+    const normNoSub=normalizeSearchTitle(noSub);
+    add(normNoSub);
+    return Array.from(set);
+}
+
+function extractIdFromTmdbResponse(data){
+    if(!data||typeof data!=='object')return null;
+    const candidates=[
+        data.id,
+        data.tmdbId,
+        data.tmdb_id,
+        data.data?.id,
+        data.data?.tmdbId,
+        data.data?.tmdb_id,
+        Array.isArray(data.results)&&data.results[0]?.id,
+        Array.isArray(data.data?.results)&&data.data.results[0]?.id
+    ];
+    for(const c of candidates){
+        if(c!=null&&/^\d+$/.test(String(c).trim()))return String(c).trim();
+    }
+    return null;
+}
+
+async function queryTmdbIdEndpoint(mediaType,query,lang){
+    const q=encodeURIComponent(query);
+    const l=encodeURIComponent(lang||'pt-BR');
+    const urls=[
+        `${TMDB_API_BASE}/tmdb-id?type=${mediaType}&query=${q}&language=${l}`,
+        `${TMDB_API_BASE}/tmdb-id?type=${mediaType}&query=${q}`,
+        `${TMDB_API_BASE}/tmdb-id?media_type=${mediaType}&q=${q}&language=${l}`
+    ];
+    for(const u of urls){
+        const d=await fetchJsonSafe(u);
+        const found=extractIdFromTmdbResponse(d);
+        if(found)return found;
+    }
+    return null;
+}
+
 async function resolveTmdbId(item){
     if(!item)return null;
     if(item.tmdbId&&/^\d+$/.test(String(item.tmdbId).trim()))return String(item.tmdbId).trim();
     const isMovie=item.type==='movies';
-    const mediaType=isMovie?'movie':'tv';
-    const query=encodeURIComponent(item.name||'');
-    const d1=await fetchJsonSafe(`${TMDB_API_BASE}/tmdb-id?type=${mediaType}&query=${query}`);
-    if(d1&&d1.id!=null&&/^\d+$/.test(String(d1.id).trim()))return String(d1.id).trim();
-    const altType=isMovie?'tv':'movie';
-    const d2=await fetchJsonSafe(`${TMDB_API_BASE}/tmdb-id?type=${altType}&query=${query}`);
-    if(d2&&d2.id!=null&&/^\d+$/.test(String(d2.id).trim())){
-        item.type=altType;
-        return String(d2.id).trim();
+    const primaryType=isMovie?'movie':'tv';
+    const secondaryType=isMovie?'tv':'movie';
+    const queries=buildTitleCandidates(item.name||'');
+    const langs=[tmdbLangForMode(activePlaybackAudioMode),'pt-BR','en-US'];
+
+    for(const q of queries){
+        for(const lang of langs){
+            const id1=await queryTmdbIdEndpoint(primaryType,q,lang);
+            if(id1)return id1;
+        }
+    }
+    for(const q of queries){
+        for(const lang of langs){
+            const id2=await queryTmdbIdEndpoint(secondaryType,q,lang);
+            if(id2){
+                item.type=secondaryType;
+                return id2;
+            }
+        }
     }
     return null;
 }
@@ -537,6 +604,12 @@ async function loadTmdbSeasonsAndEpisodes(item,tmdbId,mode){
 
 function buildEmbedMoviesUrl(item,tmdbId,mode){
     const isMovie=item?.type==='movies';
+    if(!tmdbId){
+        const titleQ=encodeURIComponent(item?.name||currentDetailTitle||'');
+        return isMovie
+            ? `${EMBED_MOVIES_BASE}/embed/movie?title=${titleQ}`
+            : `${EMBED_MOVIES_BASE}/embed/tv?title=${titleQ}&s=${encodeURIComponent(activeSeason||1)}&e=${encodeURIComponent(activeEpisodeKey||1)}&audio=${encodeURIComponent(mode||'dublado')}`;
+    }
     if(isMovie){
         return `${EMBED_MOVIES_BASE}/embed/movie/${encodeURIComponent(tmdbId)}`;
     }
@@ -546,12 +619,8 @@ function buildEmbedMoviesUrl(item,tmdbId,mode){
 }
 
 async function playCurrentEmbedMovies(){
-    if(!currentTmdbId){
-        hideEmbedFrame();
-        return;
-    }
     const url=buildEmbedMoviesUrl(currentItemFullData,currentTmdbId,activePlaybackAudioMode);
-    currentPlayKey=`${currentItemFullData?.type||'tv'}:${currentTmdbId}:${activePlaybackAudioMode}:${activeSeason}:${activeEpisodeKey||''}`;
+    currentPlayKey=`${currentItemFullData?.type||'tv'}:${currentTmdbId||'title'}:${activePlaybackAudioMode}:${activeSeason}:${activeEpisodeKey||''}`;
     skipIntroUsedForPlayKey=null;
     document.getElementById('skipIntroBtn')?.classList.remove('visible');
     showEmbedFrame(url);
@@ -869,6 +938,7 @@ async function openDetailModal(title,img,desc,item=null){
         try{const remote=await window.__lpStreamNet.fetchPostByDTag(item._dTag);if(remote){storeFullEntry(remote);full=remote}}catch(e){console.warn(e)}finally{setMediaLoading(false)}
     }
     currentItemFullData=Object.assign({},full||item||{name:title,img,type:currentMediaType,provider:currentProvider});
+    if(!currentItemFullData.name)currentItemFullData.name=title;
     if(!currentItemFullData.type)currentItemFullData.type=currentMediaType;
 
     activePlaybackAudioMode='dublado';
@@ -902,12 +972,15 @@ async function openDetailModal(title,img,desc,item=null){
     try{
         const tmdbId=await resolveTmdbId(currentItemFullData);
         currentTmdbId=tmdbId;
-        if(!tmdbId){
-            setMediaLoading(false);
-            alert('Não foi possível encontrar o ID no TMDB para este título.');
-            return;
+        if(tmdbId){
+            await loadTmdbSeasonsAndEpisodes(currentItemFullData,tmdbId,activePlaybackAudioMode);
+        }else if(currentItemFullData.type!=='movies'){
+            const fallbackEps={};
+            for(let e=1;e<=24;e++)fallbackEps[String(e)]={number:e,name:`Episódio ${e}`};
+            currentSeasonsData[activePlaybackAudioMode]={'1':fallbackEps};
+            activeSeason='1';
+            if(!activeEpisodeKey)activeEpisodeKey='1';
         }
-        await loadTmdbSeasonsAndEpisodes(currentItemFullData,tmdbId,activePlaybackAudioMode);
         updateDetailLayoutForType(currentItemFullData.type==='movies');
         renderSeasonsTabBar();
         renderDetailEpisodesUI();
@@ -915,6 +988,7 @@ async function openDetailModal(title,img,desc,item=null){
     }catch(e){
         console.warn(e);
         setMediaLoading(false);
+        await playCurrentEmbedMovies();
     }
 }
 
