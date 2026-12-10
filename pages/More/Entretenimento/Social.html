@@ -374,8 +374,24 @@ video.message-gif-video::-webkit-media-controls{display:none!important}
 <input type="text" id="interactiveTitleInput" maxlength="120" placeholder="Ex: Labirinto Neon ou Quiz Rápido" class="w-full text-xs px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-secondary">
 </div>
 <div class="space-y-1">
-<label for="interactiveCoverInput" class="block text-xs font-semibold text-gray-700">Capa (URL da imagem)</label>
-<input type="url" id="interactiveCoverInput" placeholder="https://exemplo.com/capa.png" class="w-full text-xs px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-secondary">
+<label class="block text-xs font-semibold text-gray-700">Capa (galeria do dispositivo)</label>
+<input type="file" id="interactiveCoverFileInput" accept="image/*" class="hidden" onchange="handleInteractiveCoverFileChange(event)">
+<div class="flex items-center gap-2">
+<button type="button" onclick="document.getElementById('interactiveCoverFileInput')?.click()" class="px-3 py-2 bg-secondary/10 text-secondary text-xs font-semibold rounded-xl hover:bg-secondary/20 transition inline-flex items-center gap-1.5"><i class="fa-solid fa-image"></i><span>Escolher da galeria</span></button>
+<span id="interactiveCoverFileName" class="text-[11px] text-gray-400 truncate">Nenhuma imagem selecionada</span>
+</div>
+<div id="interactiveCoverPreviewWrap" class="hidden mt-2 relative rounded-xl overflow-hidden border border-gray-200 bg-gray-100 max-h-36">
+<img id="interactiveCoverPreviewImg" class="w-full max-h-36 object-cover block" alt="Prévia da capa">
+<button type="button" onclick="clearInteractiveCoverSelection()" title="Remover capa" class="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/65 text-white flex items-center justify-center text-xs"><i class="fa-solid fa-xmark"></i></button>
+</div>
+</div>
+<div class="space-y-2">
+<label class="block text-xs font-semibold text-gray-700">Visibilidade</label>
+<div id="interactiveVisibilityTags" class="flex flex-wrap gap-2">
+<button type="button" data-interactive-vis="publico" onclick="selectInteractiveVisibilityTag('publico')" class="px-3 py-1.5 rounded-full text-xs font-semibold border border-secondary bg-secondary text-white transition">Público</button>
+<button type="button" data-interactive-vis="so-seguidores" onclick="selectInteractiveVisibilityTag('so-seguidores')" class="px-3 py-1.5 rounded-full text-xs font-semibold border border-gray-200 bg-gray-50 text-gray-700 hover:border-secondary transition">Só seguidores</button>
+<button type="button" data-interactive-vis="amigos" onclick="selectInteractiveVisibilityTag('amigos')" class="px-3 py-1.5 rounded-full text-xs font-semibold border border-gray-200 bg-gray-50 text-gray-700 hover:border-secondary transition">Só amigos</button>
+</div>
 </div>
 <div class="space-y-1">
 <label for="interactiveHtmlInput" class="block text-xs font-semibold text-gray-700">Código HTML do micro app / jogo</label>
@@ -603,6 +619,8 @@ let prioritizeCreators = new Set(), dismissCreators = new Set();
 let cachedEvents = [], oldestTimestamp = Math.floor(Date.now() / 1000), isLoadingMore = false;
 let selectedFileUrl = null, selectedFileType = null, selectedEmbedDescriptor = null, postMediaUploading = false;
 let selectedVisibilityTag = 'publico';
+let selectedInteractiveVisibility = 'publico';
+let selectedInteractiveCoverDataUrl = '';
 let postCreationMode = 'normal';
 let selectedSpecialPostOption = null;
 let activeDiscussionPostId = null;
@@ -654,6 +672,49 @@ const PAGE_ORIGIN_TAG = 'loresocial-page-post';
 const DISCUSSION_REPLY_TAG = 'loresocial-post-discussion';
 const VISIBILITY_TAGS = { 'publico': 'Público', 'amigos': 'Amigos', 'so-seguidores': 'Só seguidores' };
 
+window.selectInteractiveVisibilityTag = function(tag) {
+  if (!VISIBILITY_TAGS[tag]) return;
+  selectedInteractiveVisibility = tag;
+  document.querySelectorAll('#interactiveVisibilityTags [data-interactive-vis]').forEach(btn => {
+    const active = btn.getAttribute('data-interactive-vis') === tag;
+    btn.className = active
+      ? 'px-3 py-1.5 rounded-full text-xs font-semibold border border-secondary bg-secondary text-white transition'
+      : 'px-3 py-1.5 rounded-full text-xs font-semibold border border-gray-200 bg-gray-50 text-gray-700 hover:border-secondary transition';
+  });
+};
+window.handleInteractiveCoverFileChange = function(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  if (!file.type || !file.type.startsWith('image/')) {
+    alert('Selecione um arquivo de imagem da galeria.');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const dataUrl = String(e.target?.result || '');
+    if (!dataUrl) return;
+    selectedInteractiveCoverDataUrl = dataUrl;
+    const nameEl = document.getElementById('interactiveCoverFileName');
+    const wrapEl = document.getElementById('interactiveCoverPreviewWrap');
+    const imgEl = document.getElementById('interactiveCoverPreviewImg');
+    if (nameEl) nameEl.textContent = file.name || 'Imagem selecionada';
+    if (imgEl) imgEl.src = dataUrl;
+    if (wrapEl) wrapEl.classList.remove('hidden');
+  };
+  reader.readAsDataURL(file);
+};
+window.clearInteractiveCoverSelection = function() {
+  selectedInteractiveCoverDataUrl = '';
+  const fileInput = document.getElementById('interactiveCoverFileInput');
+  const nameEl = document.getElementById('interactiveCoverFileName');
+  const wrapEl = document.getElementById('interactiveCoverPreviewWrap');
+  const imgEl = document.getElementById('interactiveCoverPreviewImg');
+  if (fileInput) fileInput.value = '';
+  if (nameEl) nameEl.textContent = 'Nenhuma imagem selecionada';
+  if (imgEl) imgEl.src = '';
+  if (wrapEl) wrapEl.classList.add('hidden');
+};
+
 function getInteractivePayloadFromEvent(ev) {
   if (!ev) return null;
   const isInteractive = Array.isArray(ev.tags) && ev.tags.some(t => t[0] === 't' && t[1] === 'interativos');
@@ -698,21 +759,22 @@ window.closeInteractiveAppModal = function() {
 window.publishInteractiveMicroApp = async function() {
   if (!currentUserData.privateKey) { alert('Faça login primeiro.'); openAuthModal(); return; }
   const title = (document.getElementById('interactiveTitleInput')?.value || '').trim();
-  const cover = (document.getElementById('interactiveCoverInput')?.value || '').trim();
+  const cover = selectedInteractiveCoverDataUrl;
   const html = (document.getElementById('interactiveHtmlInput')?.value || '').trim();
+  const visTag = VISIBILITY_TAGS[selectedInteractiveVisibility] ? selectedInteractiveVisibility : 'publico';
   if (!title) { alert('Informe o título do micro app ou jogo.'); return; }
   if (!html) { alert('Insira o código HTML do micro app ou jogo.'); return; }
   const btn = document.getElementById('publishInteractiveAppBtn');
   if (btn) btn.disabled = true;
   try {
     const payload = JSON.stringify({ app: 'LorePlay', type: 'interactive-microapp', title, cover, html });
-    const tags = [['t', PAGE_ORIGIN_TAG], ['t', 'post-especial'], ['t', 'interativos'], ['client', 'LorePlay']];
-    if (cover) tags.push(['image', cover]);
+    const tags = [['t', PAGE_ORIGIN_TAG], ['t', 'post-especial'], ['t', 'interativos'], ['t', visTag], ['client', 'LorePlay']];
     const signedEvent = NostrTools.finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: payload }, currentUserData.privateKey);
     await Promise.any(pool.publish(RELAYS, signedEvent));
     alert('Interativo publicado!');
     if (document.getElementById('interactiveTitleInput')) document.getElementById('interactiveTitleInput').value = '';
-    if (document.getElementById('interactiveCoverInput')) document.getElementById('interactiveCoverInput').value = '';
+    clearInteractiveCoverSelection();
+    selectInteractiveVisibilityTag('publico');
     if (document.getElementById('interactiveHtmlInput')) document.getElementById('interactiveHtmlInput').value = '';
     setPostCreationMode('normal');
     switchSection('feed');
@@ -2902,131 +2964,119 @@ async function fetchMoreNostrFeed() {
 window.toggleReadMore = function(btn) {
   const container = btn.closest('.post-content-container');
   const shortText = container.querySelector('.post-text-short'), fullText = container.querySelector('.post-text-full');
-  if (shortText.classList.contains('hidden')) { shortText.classList.remove('hidden'); fullText.classList.add('hidden'); btn.innerText = 'Ver mais'; }
-  else { shortText.classList.add('hidden'); fullText.classList.remove('hidden'); btn.innerText = 'Ver menos'; }
+  if (fullText.classList.contains('hidden')) { shortText.classList.add('hidden'); fullText.classList.remove('hidden'); btn.textContent = 'Ver menos'; }
+  else { fullText.classList.add('hidden'); shortText.classList.remove('hidden'); btn.textContent = 'Ver mais'; }
 };
-function renderFeeds() {
-  if (!cachedEvents.length) return;
-  const pubkeys = [...new Set(cachedEvents.map(e => e.pubkey))];
-  fetchProfiles(pubkeys).then(() => _renderFeedsInternal());
-  _renderFeedsInternal();
+function matchesMediaFilter(ev) {
+  if (mediaFilter === 'all') return true;
+  if (isInteractivePost(ev)) return true;
+  const { mediaHtml } = extractMediaAndCleanText(ev);
+  const hasVideo = /<video[\s>]/i.test(mediaHtml) || /class="[^"]*(?:yt|tiktok)-embed-wrap[^"]*"/i.test(mediaHtml);
+  const hasImage = /<img[\s>]/i.test(mediaHtml);
+  const hasSocialCard = /class="[^"]*(?:x|ig|bsky|reddit)-embed-wrap[^"]*"/i.test(mediaHtml);
+  if (mediaFilter === 'video') return hasVideo;
+  if (mediaFilter === 'image') return hasImage || hasSocialCard;
+  if (mediaFilter === 'text') return !hasVideo && !hasImage && !hasSocialCard && (ev.content || '').trim().length > 0;
+  return true;
 }
-function _renderFeedsInternal() {
-  closeEmojiReactionPopup();
-  const feed = document.getElementById('feed-para-voce');
+function matchesThemeFilter(ev) {
+  if (!selectedThemes.length) return true;
+  if (isInteractivePost(ev)) return true;
+  const postTags = extractHashtags(ev.content || '');
+  (ev.tags || []).forEach(t => { if (t[0] === 't' && t[1]) postTags.push(String(t[1]).toLowerCase()); });
+  return selectedThemes.some(theme => (THEME_HASHTAGS[theme] || [theme]).some(ht => postTags.includes(ht.toLowerCase())));
+}
+function matchesSearchFilter(ev, rawQuery) {
+  const q = String(rawQuery || '').trim(); if (!q) return true;
+  const interactive = getInteractivePayloadFromEvent(ev);
+  const p = profileCache.get(ev.pubkey) || {};
+  const authorName = (p.name || '').toLowerCase();
+  const content = interactive ? `${interactive.title} ${interactive.html}`.toLowerCase() : (ev.content || '').toLowerCase();
+  const discussionPrompt = getDiscussionPromptFromEvent(ev).toLowerCase();
+  const postTags = extractHashtags(interactive ? interactive.title : (ev.content || ''));
+  (ev.tags || []).forEach(t => { if (t[0] === 't' && t[1]) postTags.push(String(t[1]).toLowerCase()); });
+  if (q.startsWith('@')) { const uq = q.slice(1).toLowerCase(); return !uq || authorName.includes(uq) || ev.pubkey.toLowerCase().includes(uq); }
+  if (q.startsWith('#')) { const hq = normalizeHashtagQuery(q); return !hq || postTags.some(tag => tag.includes(hq)); }
+  const lq = q.toLowerCase(); const hq = normalizeHashtagQuery(q);
+  return content.includes(lq) || discussionPrompt.includes(lq) || authorName.includes(lq) || (hq && postTags.some(tag => tag.includes(hq)));
+}
+function matchesParaVoceSubfeed(ev) {
+  const vis = getEventVisibilityTag(ev);
+  const isMine = !!(currentUserData.pubkey && ev.pubkey === currentUserData.pubkey);
+  const isFollowing = !isMine && followingList.has(ev.pubkey);
+  if (paraVoceSubfeed === 'meus-post') return isMine;
+  if (paraVoceSubfeed === 'seguindo') return isFollowing;
+  if (paraVoceSubfeed === 'amigos') return isFollowing && vis === 'amigos';
+  if (isMine) return true;
+  if (vis === 'amigos') return isFollowing;
+  if (vis === 'so-seguidores') return isFollowing;
+  return true;
+}
+async function renderFeeds() {
+  partnerCursor = 0;
+  const feedEl = document.getElementById('feed-para-voce');
   const searchInput = document.getElementById('feedSearchInput');
   const clearBtn = document.getElementById('feedSearchClearBtn');
-  const rawQuery = (searchInput?.value || '').trim();
-  const qLower = rawQuery.toLowerCase();
-  const qTag = normalizeHashtagQuery(rawQuery);
-  if (clearBtn) clearBtn.classList.toggle('hidden', !rawQuery);
-  let eventsToRender = [...cachedEvents].filter(ev => isFromThisPage(ev) && !dismissCreators.has(ev.pubkey) && !isDeletedEvent(ev));
-  if (paraVoceSubfeed === 'seguindo') eventsToRender = eventsToRender.filter(ev => followingList.has(ev.pubkey));
-  else if (paraVoceSubfeed === 'amigos') eventsToRender = eventsToRender.filter(ev => followingList.has(ev.pubkey) || prioritizeCreators.has(ev.pubkey));
-  else if (paraVoceSubfeed === 'meus-post') eventsToRender = currentUserData.pubkey ? eventsToRender.filter(ev => ev.pubkey === currentUserData.pubkey) : [];
-  eventsToRender.sort((a, b) => {
-    const aPrio = prioritizeCreators.has(a.pubkey) ? 1 : 0, bPrio = prioritizeCreators.has(b.pubkey) ? 1 : 0;
-    if (bPrio !== aPrio) return bPrio - aPrio;
-    const aFollow = followingList.has(a.pubkey) ? 1 : 0, bFollow = followingList.has(b.pubkey) ? 1 : 0;
-    if (bFollow !== aFollow) return bFollow - aFollow;
-    if (mediaFilter === 'all') {
-      const aHasMedia = extractMediaAndCleanText(a).mediaHtml ? 1 : 0;
-      const bHasMedia = extractMediaAndCleanText(b).mediaHtml ? 1 : 0;
-      if (bHasMedia !== aHasMedia) return bHasMedia - aHasMedia;
-    }
-    const engDiff = getPostEngagement(b) - getPostEngagement(a);
-    if (engDiff !== 0) return engDiff;
-    return feedSort === 'oldest' ? a.created_at - b.created_at : b.created_at - a.created_at;
-  });
-  let html = '', postCount = 0; partnerCursor = 0;
-  eventsToRender.forEach(ev => {
+  const searchQuery = (searchInput?.value || '').trim();
+  if (clearBtn) clearBtn.classList.toggle('hidden', !searchQuery);
+  let base = (cachedEvents || []).filter(ev => isFromThisPage(ev) && !isLinkOnlyPost(ev) && !isDeletedEvent(ev));
+  base = base.filter(matchesParaVoceSubfeed).filter(matchesMediaFilter).filter(matchesThemeFilter).filter(ev => matchesSearchFilter(ev, searchQuery));
+  const pubkeys = [...new Set(base.map(e => e.pubkey))];
+  await fetchProfiles(pubkeys);
+  let list = base.filter(ev => !!profileCache.get(ev.pubkey)?.name);
+  if (feedSort === 'engagement') list.sort((a, b) => { const d = getPostEngagement(b) - getPostEngagement(a); return d !== 0 ? d : b.created_at - a.created_at; });
+  else if (feedSort === 'oldest') list.sort((a, b) => a.created_at - b.created_at);
+  else list.sort((a, b) => b.created_at - a.created_at);
+  list.sort((a, b) => { const pa = prioritizeCreators.has(a.pubkey) ? 1 : 0, pb = prioritizeCreators.has(b.pubkey) ? 1 : 0; if (pb !== pa) return pb - pa; return 0; });
+  if (!list.length) { feedEl.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Nenhuma publicação encontrada.</div>`; return; }
+  let html = '';
+  let postCounter = 0;
+  for (const ev of list) {
     const p = profileCache.get(ev.pubkey);
-    if (!p?.name?.trim() || !isFeedEligiblePost(ev)) return;
-    const { mediaHtml } = extractMediaAndCleanText(ev);
-    if (mediaFilter === 'text' && mediaHtml) return;
-    if (mediaFilter === 'media' && !mediaHtml) return;
-    if (selectedThemes.length) {
-      const allowed = selectedThemes.flatMap(id => THEME_HASHTAGS[id] || [id]);
-      const tags = [...(ev.tags || []).filter(t => t[0] === 't').map(t => String(t[1]).toLowerCase()), ...extractHashtags(ev.content || '')];
-      const contentLower = (ev.content || '').toLowerCase();
-      if (!tags.some(t => allowed.includes(t)) && !allowed.some(t => contentLower.includes(t))) return;
-    }
-    if (qLower) {
-      const inter = getInteractivePayloadFromEvent(ev);
-      const authorName = (p.name || '').toLowerCase();
-      const contentLower = (inter ? inter.title : (ev.content || '')).toLowerCase();
-      const promptLower = getDiscussionPromptFromEvent(ev).toLowerCase();
-      const eventTags = [...(ev.tags || []).filter(t => t[0] === 't').map(t => String(t[1]).toLowerCase()), ...extractHashtags(ev.content || '')];
-      const matchesText = contentLower.includes(qLower) || promptLower.includes(qLower) || authorName.includes(qLower.replace(/^@/, ''));
-      const matchesTag = qTag && eventTags.some(t => t.includes(qTag));
-      if (!matchesText && !matchesTag) return;
-    }
+    if (!p?.name || !isFeedEligiblePost(ev)) continue;
     html += buildFbPostHtml(ev, p);
-    postCount++;
-    if (postCount % PARTNER_EVERY === 0) { const partnerHtml = buildPartnerPostHtml(nextPartnerCampaign()); if (partnerHtml) html += partnerHtml; }
-  });
-  if (!html) {
-    const emptyMsgs = { 'seguindo': 'Você ainda não segue ninguém com posts nesta página.', 'amigos': 'Nenhum post de amigos ou criadores priorizados.', 'meus-post': 'Você ainda não publicou nenhum post nesta página.' };
-    const msg = rawQuery ? `Nenhum resultado para "${escapeHtml(rawQuery)}".` : (emptyMsgs[paraVoceSubfeed] || 'Nenhuma publicação encontrada.');
-    feed.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">${msg}</div>`;
-    return;
+    postCounter += 1;
+    if (postCounter % PARTNER_EVERY === 0) {
+      const camp = nextPartnerCampaign();
+      if (camp) html += buildPartnerPostHtml(camp);
+    }
   }
-  feed.innerHTML = html;
+  feedEl.innerHTML = html || `<div class="p-6 text-center text-xs text-gray-500">Nenhuma publicação encontrada.</div>`;
   if (safeMode) setTimeout(() => scanAndClassifyImages(), 400);
+}
+function applyUserDataToInterface() {
+  const nick = currentUserData.nickname || '@anonimo';
+  document.getElementById('postAuthorName').textContent = nick;
+  document.getElementById('profileUsernameDisplay').textContent = nick;
+  if (currentUserData.avatarUrl) setAvatarEverywhere(currentUserData.avatarUrl);
+  const accessInput = document.getElementById('accessKeyInput');
+  if (accessInput && currentUserData.privateKey) accessInput.value = NostrTools.nip19.nsecEncode(currentUserData.privateKey);
+  updateProfileAboutDisplay('');
 }
 window.switchSection = function(sectionId) {
   closeParaVoceDropdown(); closeEmojiReactionPopup();
-  const isDesktop = window.innerWidth >= 768;
-  const targetSection = document.getElementById('section-' + sectionId);
-  if (!targetSection) return;
-  document.querySelectorAll('.content-section').forEach(sec => { sec.classList.add('hidden'); sec.classList.remove('md-desktop-show'); });
-  if (isDesktop && sectionId === 'menu') {
-    targetSection.classList.remove('hidden');
-    document.getElementById('section-postar')?.classList.add('md-desktop-show');
-  } else if (isDesktop) {
-    document.getElementById('section-feed')?.classList.remove('hidden');
-    document.getElementById('section-postar')?.classList.add('md-desktop-show');
-    if (sectionId === 'postar') document.querySelector('#section-postar textarea, #section-postar input')?.focus();
-  } else {
-    targetSection.classList.remove('hidden');
-    if (sectionId === 'postar') { document.getElementById('bottomNavbar')?.classList.add('nav-hidden'); setTimeout(() => { document.getElementById('bottomNavbar')?.classList.remove('nav-hidden'); }, 350); }
-  }
-  syncRestrictedModeCardVisibility(sectionId);
-  const menuTopBtn = document.getElementById('nav-menu-top');
-  if (menuTopBtn) {
-    const isMenuActive = sectionId === 'menu';
-    menuTopBtn.classList.toggle('active-menu', isMenuActive);
-    menuTopBtn.classList.toggle('text-secondary', isMenuActive);
-    menuTopBtn.classList.toggle('text-gray-400', !isMenuActive);
-  }
-  document.querySelectorAll('.nav-link').forEach(link => {
-    link.classList.remove('text-secondary', 'font-semibold'); link.classList.add('text-gray-700', 'font-medium');
-    link.querySelector('i')?.classList.remove('text-secondary');
-  });
-  const activeNav = document.getElementById('nav-' + sectionId);
-  if (activeNav) { activeNav.classList.add('text-secondary', 'font-semibold'); activeNav.classList.remove('text-gray-700', 'font-medium'); activeNav.querySelector('i')?.classList.add('text-secondary'); }
+  const targetId = sectionId === 'menu' ? 'section-menu' : 'section-feed';
+  document.querySelectorAll('.content-section').forEach(s => s.classList.add('hidden'));
+  document.getElementById(targetId)?.classList.remove('hidden');
+  document.getElementById('section-postar')?.classList.add('md-desktop-show');
+  syncRestrictedModeCardVisibility(targetId);
+  if (targetId === 'section-feed') {
+    setParaVoceTabActiveState(true); updateParaVoceDropdownUI();
+    document.getElementById('feed-para-voce')?.classList.remove('hidden');
+    if (cachedEvents.length) renderFeeds();
+  } else setParaVoceTabActiveState(false);
+  document.getElementById('nav-menu-top')?.classList.toggle('active-menu', targetId === 'section-menu');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 };
-function applyUserDataToInterface() {
-  const nick = currentUserData.nickname || '@anonimo';
-  const pubDisplay = document.getElementById('profileUsernameDisplay'); if (pubDisplay) pubDisplay.innerText = nick;
-  const postName = document.getElementById('postAuthorName'); if (postName) postName.innerText = nick;
-  if (currentUserData.privateKey) {
-    try { const nsec = NostrTools.nip19.nsecEncode(currentUserData.privateKey); const accKey = document.getElementById('accessKeyInput'); if (accKey) accKey.value = nsec; } catch {}
-  }
-  if (currentUserData.avatarUrl) setAvatarEverywhere(currentUserData.avatarUrl);
-}
 window.openAuthModal = function() {
-  stopQrLoginListener();
   const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
-  if (!modal || !content) return;
   modal.classList.remove('pointer-events-none', 'opacity-0'); modal.classList.add('opacity-100'); content.classList.remove('translate-y-full');
-  switchAuthTab('login');
+  switchAuthTab(currentAuthMode || 'login');
 };
 window.closeAuthModal = function() {
   stopQrLoginListener();
   const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
-  if (modal && content) { modal.classList.remove('opacity-100'); modal.classList.add('opacity-0', 'pointer-events-none'); content.classList.add('translate-y-full'); }
+  modal.classList.remove('opacity-100'); modal.classList.add('opacity-0', 'pointer-events-none'); content.classList.add('translate-y-full');
 };
 </script>
 </body>
