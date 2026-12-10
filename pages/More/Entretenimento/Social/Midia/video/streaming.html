@@ -100,7 +100,7 @@
         <div class="flex items-center gap-1">
             <button type="button" onclick="openModal('historyModal')" class="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-700"><i class="fa-regular fa-clock"></i></button>
             <button type="button" onclick="openModal('savedModal')" class="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-700"><i class="fa-regular fa-bookmark"></i></button>
-            <div id="userAvatarHeader" class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-secondary overflow-hidden ml-1 border border-gray-200"><i class="fa-solid fa-user"></i></div>
+            <button type="button" id="userAvatarHeader" onclick="authenticateNostrProfile()" title="Conectar / Perfil Nostr" class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-secondary overflow-hidden ml-1 border border-gray-200 cursor-pointer"><i class="fa-solid fa-user"></i></button>
         </div>
     </div>
 </header>
@@ -272,6 +272,62 @@ function saveJsonStorage(key, val) {
     try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
 }
 
+function getNostrBridge() {
+    return window.LP_NOSTR || window.nostrBridge || null;
+}
+
+async function syncNostrState() {
+    const bridge = getNostrBridge();
+    if (!bridge) return;
+    try {
+        if (typeof bridge.getUser === 'function') {
+            const user = await bridge.getUser();
+            if (user?.picture) {
+                const avatar = document.getElementById('userAvatarHeader');
+                if (avatar) {
+                    avatar.innerHTML = `<img src="${escapeHtml(user.picture)}" alt="" class="w-full h-full object-cover">`;
+                }
+            }
+        }
+        if (typeof bridge.loadProgress === 'function') {
+            const remote = await bridge.loadProgress();
+            if (Array.isArray(remote?.saved)) {
+                savedItems = remote.saved;
+                saveJsonStorage(STORAGE_SAVED_KEY, savedItems);
+            }
+            if (Array.isArray(remote?.history)) {
+                historyItems = remote.history;
+                saveJsonStorage(STORAGE_HISTORY_KEY, historyItems);
+            }
+            if (catalogMode === 'continue') renderCatalog();
+        }
+    } catch (_) {}
+}
+
+async function persistNostrProgress() {
+    const bridge = getNostrBridge();
+    if (!bridge || typeof bridge.saveProgress !== 'function') return;
+    try {
+        await bridge.saveProgress({
+            saved: savedItems,
+            history: historyItems,
+            updatedAt: Date.now()
+        });
+    } catch (_) {}
+}
+
+async function authenticateNostrProfile() {
+    const bridge = getNostrBridge();
+    try {
+        if (bridge && typeof bridge.login === 'function') {
+            await bridge.login();
+        } else if (window.nostr && typeof window.nostr.getPublicKey === 'function') {
+            await window.nostr.getPublicKey();
+        }
+        await syncNostrState();
+    } catch (_) {}
+}
+
 function setStatus(html) {
     const el = document.getElementById('networkStatus');
     if (el) el.innerHTML = html;
@@ -294,11 +350,9 @@ function commonsImageUrl(fileOrUrl) {
 async function fetchMoviesFromWikidata() {
     const sparql = `
         SELECT DISTINCT ?item ?itemLabel ?img ?year WHERE {
-          ?item wdt:P31 wd:Q11424;
-                wdt:P577 ?date.
+          ?item wdt:P31 wd:Q11424.
           OPTIONAL { ?item wdt:P18 ?img. }
-          BIND(YEAR(?date) AS ?year)
-          FILTER(?year >= 2015)
+          OPTIONAL { ?item wdt:P577 ?date. BIND(YEAR(?date) AS ?year) }
           SERVICE wikibase:label { bd:serviceParam wikibase:language "pt-br,pt,en". }
         }
         LIMIT 80
@@ -329,6 +383,7 @@ async function fetchMoviesFromWikidata() {
             sourceLabel: 'Wikidata API'
         });
     }
+    if (!list.length) throw new Error('Wikidata vazio');
     return list;
 }
 
@@ -336,7 +391,7 @@ async function fetchTvMazeShows() {
     const res = await fetch('https://api.tvmaze.com/shows?page=0');
     if (!res.ok) throw new Error('TVmaze HTTP ' + res.status);
     const shows = await res.json();
-    if (!Array.isArray(shows)) return [];
+    if (!Array.isArray(shows) || !shows.length) throw new Error('TVmaze vazio');
     const regularSeries = [];
     const doramas = [];
 
@@ -383,7 +438,7 @@ async function fetchAnimesFromJikan() {
     if (!res.ok) throw new Error('Jikan HTTP ' + res.status);
     const json = await res.json();
     const arr = Array.isArray(json?.data) ? json.data : [];
-    return arr.map(a => {
+    const list = arr.map(a => {
         const year = a.year || (a.aired?.from ? String(a.aired.from).slice(0, 4) : '');
         const img = a.images?.jpg?.large_image_url || a.images?.jpg?.image_url || './Src/crunchyroll.png';
         return {
@@ -397,6 +452,8 @@ async function fetchAnimesFromJikan() {
             sourceLabel: 'Jikan API (MIT)'
         };
     });
+    if (!list.length) throw new Error('Jikan vazio');
+    return list;
 }
 
 async function loadAllExternalCatalogs() {
@@ -689,6 +746,7 @@ function toggleFavorite() {
     if (isSaved(currentDetailItem.name)) savedItems = savedItems.filter(x => x.name !== currentDetailItem.name);
     else savedItems.unshift(currentDetailItem);
     saveJsonStorage(STORAGE_SAVED_KEY, savedItems);
+    persistNostrProgress();
     updateFavoriteUI();
     renderSavedModalList();
 }
@@ -714,6 +772,7 @@ function addToHistory(item) {
     historyItems.unshift(item);
     if (historyItems.length > 40) historyItems = historyItems.slice(0, 40);
     saveJsonStorage(STORAGE_HISTORY_KEY, historyItems);
+    persistNostrProgress();
     renderHistoryModalList();
 }
 function renderHistoryModalList() {
@@ -746,6 +805,7 @@ function openModal(id) {
     if (id === 'historyModal') renderHistoryModalList();
 }
 
+syncNostrState();
 rebuildBannerFromCatalog();
 loadAllExternalCatalogs();
 </script>
