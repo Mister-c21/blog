@@ -2965,119 +2965,131 @@ window.toggleReadMore = function(btn) {
   const container = btn.closest('.post-content-container');
   const shortText = container.querySelector('.post-text-short'), fullText = container.querySelector('.post-text-full');
   if (fullText.classList.contains('hidden')) { shortText.classList.add('hidden'); fullText.classList.remove('hidden'); btn.textContent = 'Ver menos'; }
-  else { fullText.classList.add('hidden'); shortText.classList.remove('hidden'); btn.textContent = 'Ver mais'; }
+  else { shortText.classList.remove('hidden'); fullText.classList.add('hidden'); btn.textContent = 'Ver mais'; }
 };
-function matchesMediaFilter(ev) {
-  if (mediaFilter === 'all') return true;
-  if (isInteractivePost(ev)) return true;
-  const { mediaHtml } = extractMediaAndCleanText(ev);
-  const hasVideo = /<video[\s>]/i.test(mediaHtml) || /class="[^"]*(?:yt|tiktok)-embed-wrap[^"]*"/i.test(mediaHtml);
-  const hasImage = /<img[\s>]/i.test(mediaHtml);
-  const hasSocialCard = /class="[^"]*(?:x|ig|bsky|reddit)-embed-wrap[^"]*"/i.test(mediaHtml);
-  if (mediaFilter === 'video') return hasVideo;
-  if (mediaFilter === 'image') return hasImage || hasSocialCard;
-  if (mediaFilter === 'text') return !hasVideo && !hasImage && !hasSocialCard && (ev.content || '').trim().length > 0;
-  return true;
-}
-function matchesThemeFilter(ev) {
-  if (!selectedThemes.length) return true;
-  if (isInteractivePost(ev)) return true;
-  const postTags = extractHashtags(ev.content || '');
-  (ev.tags || []).forEach(t => { if (t[0] === 't' && t[1]) postTags.push(String(t[1]).toLowerCase()); });
-  return selectedThemes.some(theme => (THEME_HASHTAGS[theme] || [theme]).some(ht => postTags.includes(ht.toLowerCase())));
-}
-function matchesSearchFilter(ev, rawQuery) {
-  const q = String(rawQuery || '').trim(); if (!q) return true;
-  const interactive = getInteractivePayloadFromEvent(ev);
+function matchesFeedSearch(ev, rawQuery) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return true;
   const p = profileCache.get(ev.pubkey) || {};
-  const authorName = (p.name || '').toLowerCase();
-  const content = interactive ? `${interactive.title} ${interactive.html}`.toLowerCase() : (ev.content || '').toLowerCase();
-  const discussionPrompt = getDiscussionPromptFromEvent(ev).toLowerCase();
-  const postTags = extractHashtags(interactive ? interactive.title : (ev.content || ''));
-  (ev.tags || []).forEach(t => { if (t[0] === 't' && t[1]) postTags.push(String(t[1]).toLowerCase()); });
-  if (q.startsWith('@')) { const uq = q.slice(1).toLowerCase(); return !uq || authorName.includes(uq) || ev.pubkey.toLowerCase().includes(uq); }
-  if (q.startsWith('#')) { const hq = normalizeHashtagQuery(q); return !hq || postTags.some(tag => tag.includes(hq)); }
-  const lq = q.toLowerCase(); const hq = normalizeHashtagQuery(q);
-  return content.includes(lq) || discussionPrompt.includes(lq) || authorName.includes(lq) || (hq && postTags.some(tag => tag.includes(hq)));
-}
-function matchesParaVoceSubfeed(ev) {
-  const vis = getEventVisibilityTag(ev);
-  const isMine = !!(currentUserData.pubkey && ev.pubkey === currentUserData.pubkey);
-  const isFollowing = !isMine && followingList.has(ev.pubkey);
-  if (paraVoceSubfeed === 'meus-post') return isMine;
-  if (paraVoceSubfeed === 'seguindo') return isFollowing;
-  if (paraVoceSubfeed === 'amigos') return isFollowing && vis === 'amigos';
-  if (isMine) return true;
-  if (vis === 'amigos') return isFollowing;
-  if (vis === 'so-seguidores') return isFollowing;
-  return true;
+  const authorName = String(p.name || '').toLowerCase();
+  const pubkey = String(ev.pubkey || '').toLowerCase();
+  const content = String(ev.content || '').toLowerCase();
+  const prompt = getDiscussionPromptFromEvent(ev).toLowerCase();
+  const interactive = getInteractivePayloadFromEvent(ev);
+  const title = interactive ? String(interactive.title || '').toLowerCase() : '';
+  const tagsText = Array.isArray(ev.tags) ? ev.tags.map(t => (t || []).join(' ')).join(' ').toLowerCase() : '';
+  const cleanQ = q.replace(/^[@#]+/, '');
+  if (!cleanQ) return true;
+  return authorName.includes(cleanQ) || pubkey.includes(cleanQ) || content.includes(cleanQ) || prompt.includes(cleanQ) || title.includes(cleanQ) || tagsText.includes(cleanQ);
 }
 async function renderFeeds() {
-  partnerCursor = 0;
-  const feedEl = document.getElementById('feed-para-voce');
-  const searchInput = document.getElementById('feedSearchInput');
+  const feedParaVoce = document.getElementById('feed-para-voce');
+  const searchQuery = (document.getElementById('feedSearchInput')?.value || '').trim();
   const clearBtn = document.getElementById('feedSearchClearBtn');
-  const searchQuery = (searchInput?.value || '').trim();
   if (clearBtn) clearBtn.classList.toggle('hidden', !searchQuery);
-  let base = (cachedEvents || []).filter(ev => isFromThisPage(ev) && !isLinkOnlyPost(ev) && !isDeletedEvent(ev));
-  base = base.filter(matchesParaVoceSubfeed).filter(matchesMediaFilter).filter(matchesThemeFilter).filter(ev => matchesSearchFilter(ev, searchQuery));
-  const pubkeys = [...new Set(base.map(e => e.pubkey))];
-  await fetchProfiles(pubkeys);
-  let list = base.filter(ev => !!profileCache.get(ev.pubkey)?.name);
-  if (feedSort === 'engagement') list.sort((a, b) => { const d = getPostEngagement(b) - getPostEngagement(a); return d !== 0 ? d : b.created_at - a.created_at; });
-  else if (feedSort === 'oldest') list.sort((a, b) => a.created_at - b.created_at);
-  else list.sort((a, b) => b.created_at - a.created_at);
-  list.sort((a, b) => { const pa = prioritizeCreators.has(a.pubkey) ? 1 : 0, pb = prioritizeCreators.has(b.pubkey) ? 1 : 0; if (pb !== pa) return pb - pa; return 0; });
-  if (!list.length) { feedEl.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Nenhuma publicação encontrada.</div>`; return; }
-  let html = '';
-  let postCounter = 0;
-  for (const ev of list) {
+  partnerCursor = 0;
+  let eligibleEvents = cachedEvents.filter(e => isFeedEligiblePost(e) && !dismissCreators.has(e.pubkey));
+  if (paraVoceSubfeed === 'seguindo') {
+    if (!currentUserData.pubkey) { feedParaVoce.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Faça login para ver quem você segue.</div>`; return; }
+    eligibleEvents = eligibleEvents.filter(e => followingList.has(e.pubkey));
+  } else if (paraVoceSubfeed === 'amigos') {
+    if (!currentUserData.pubkey) { feedParaVoce.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Faça login para ver amigos.</div>`; return; }
+    eligibleEvents = eligibleEvents.filter(e => followingList.has(e.pubkey) && e.tags?.some(t => t[0] === 'p' && t[1] === currentUserData.pubkey));
+  } else if (paraVoceSubfeed === 'meus-post') {
+    if (!currentUserData.pubkey) { feedParaVoce.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Faça login para ver seus posts.</div>`; return; }
+    eligibleEvents = eligibleEvents.filter(e => e.pubkey === currentUserData.pubkey);
+  }
+  if (selectedThemes.length > 0) {
+    eligibleEvents = eligibleEvents.filter(ev => {
+      const tags = extractHashtags(ev.content);
+      return selectedThemes.some(th => (THEME_HASHTAGS[th] || [th]).some(h => tags.includes(h.toLowerCase())));
+    });
+  }
+  const normalizedHashtag = normalizeHashtagQuery(searchQuery);
+  if (normalizedHashtag && searchQuery.startsWith('#')) {
+    eligibleEvents = eligibleEvents.filter(ev => {
+      const tags = extractHashtags(ev.content);
+      const eventTags = (ev.tags || []).filter(t => t[0] === 't' && t[1]).map(t => String(t[1]).toLowerCase());
+      return tags.includes(normalizedHashtag) || eventTags.includes(normalizedHashtag);
+    });
+  } else if (searchQuery) {
+    eligibleEvents = eligibleEvents.filter(ev => matchesFeedSearch(ev, searchQuery));
+  }
+  await fetchProfiles([...new Set(eligibleEvents.map(e => e.pubkey))]);
+  eligibleEvents = eligibleEvents.filter(ev => { const p = profileCache.get(ev.pubkey); return !!(p && p.name); });
+  if (mediaFilter === 'media') eligibleEvents = eligibleEvents.filter(e => extractMediaAndCleanText(e).mediaHtml !== '');
+  else if (mediaFilter === 'text') eligibleEvents = eligibleEvents.filter(e => extractMediaAndCleanText(e).mediaHtml === '');
+  if (feedSort === 'popular') eligibleEvents.sort((a, b) => { const d = getPostEngagement(b) - getPostEngagement(a); return d !== 0 ? d : b.created_at - a.created_at; });
+  else eligibleEvents.sort((a, b) => b.created_at - a.created_at);
+  if (paraVoceSubfeed === 'para-voce' && prioritizeCreators.size > 0) {
+    const prio = [], rest = [];
+    eligibleEvents.forEach(ev => (prioritizeCreators.has(ev.pubkey) ? prio : rest).push(ev));
+    eligibleEvents = [...prio, ...rest];
+  }
+  if (!eligibleEvents.length) {
+    feedParaVoce.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">${searchQuery ? 'Nenhuma publicação encontrada.' : 'Nenhuma publicação disponível no momento.'}</div>`;
+    return;
+  }
+  let html = '', renderedCount = 0;
+  for (const ev of eligibleEvents) {
     const p = profileCache.get(ev.pubkey);
-    if (!p?.name || !isFeedEligiblePost(ev)) continue;
     html += buildFbPostHtml(ev, p);
-    postCounter += 1;
-    if (postCounter % PARTNER_EVERY === 0) {
-      const camp = nextPartnerCampaign();
-      if (camp) html += buildPartnerPostHtml(camp);
+    renderedCount += 1;
+    if (renderedCount % PARTNER_EVERY === 0) {
+      const partnerItem = nextPartnerCampaign();
+      if (partnerItem) html += buildPartnerPostHtml(partnerItem);
     }
   }
-  feedEl.innerHTML = html || `<div class="p-6 text-center text-xs text-gray-500">Nenhuma publicação encontrada.</div>`;
+  feedParaVoce.innerHTML = html || `<div class="p-6 text-center text-xs text-gray-500">Nenhuma publicação disponível no momento.</div>`;
   if (safeMode) setTimeout(() => scanAndClassifyImages(), 400);
 }
-function applyUserDataToInterface() {
-  const nick = currentUserData.nickname || '@anonimo';
-  document.getElementById('postAuthorName').textContent = nick;
-  document.getElementById('profileUsernameDisplay').textContent = nick;
-  if (currentUserData.avatarUrl) setAvatarEverywhere(currentUserData.avatarUrl);
-  const accessInput = document.getElementById('accessKeyInput');
-  if (accessInput && currentUserData.privateKey) accessInput.value = NostrTools.nip19.nsecEncode(currentUserData.privateKey);
-  updateProfileAboutDisplay('');
-}
 window.switchSection = function(sectionId) {
-  closeParaVoceDropdown(); closeEmojiReactionPopup();
-  const targetId = sectionId === 'menu' ? 'section-menu' : 'section-feed';
-  document.querySelectorAll('.content-section').forEach(s => s.classList.add('hidden'));
-  document.getElementById(targetId)?.classList.remove('hidden');
-  document.getElementById('section-postar')?.classList.add('md-desktop-show');
-  syncRestrictedModeCardVisibility(targetId);
-  if (targetId === 'section-feed') {
-    setParaVoceTabActiveState(true); updateParaVoceDropdownUI();
-    document.getElementById('feed-para-voce')?.classList.remove('hidden');
-    if (cachedEvents.length) renderFeeds();
-  } else setParaVoceTabActiveState(false);
-  document.getElementById('nav-menu-top')?.classList.toggle('active-menu', targetId === 'section-menu');
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  closeAllPostMenus(); closeEmojiReactionPopup(); closeParaVoceDropdown();
+  if (sectionId !== 'feed') closePostDiscussionModal();
+  if (sectionId === 'postar' && !currentUserData.privateKey) { alert('Faça login primeiro para postar.'); openAuthModal(); return; }
+  document.querySelectorAll('.content-section').forEach(sec => sec.classList.add('hidden'));
+  document.getElementById(`section-${sectionId}`)?.classList.remove('hidden');
+  document.getElementById('section-postar')?.classList.toggle('md-desktop-show', sectionId !== 'menu');
+  syncRestrictedModeCardVisibility(sectionId);
+  document.querySelectorAll('.nav-link').forEach(link => {
+    const icon = link.querySelector('i'), span = link.querySelector('span');
+    link.classList.remove('text-secondary'); link.classList.add('text-gray-700');
+    icon?.classList.remove('text-secondary'); span?.classList.remove('font-semibold'); span?.classList.add('font-medium');
+  });
+  const activeLink = document.getElementById(`nav-${sectionId}`);
+  if (activeLink) {
+    activeLink.classList.remove('text-gray-700'); activeLink.classList.add('text-secondary');
+    activeLink.querySelector('i')?.classList.add('text-secondary');
+    activeLink.querySelector('span')?.classList.remove('font-medium'); activeLink.classList.add('font-semibold');
+  }
+  document.getElementById('nav-menu-top')?.classList.toggle('active-menu', sectionId === 'menu');
+  setParaVoceTabActiveState(sectionId === 'feed');
+  if (sectionId === 'menu' && currentUserData.privateKey) {
+    try { document.getElementById('accessKeyInput').value = NostrTools.nip19.nsecEncode(currentUserData.privateKey); } catch {}
+    applyUserDataToInterface();
+  }
+  if (sectionId === 'feed') renderFeeds();
 };
 window.openAuthModal = function() {
   const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
+  if (!modal || !content) return;
+  switchAuthTab('login');
   modal.classList.remove('pointer-events-none', 'opacity-0'); modal.classList.add('opacity-100'); content.classList.remove('translate-y-full');
-  switchAuthTab(currentAuthMode || 'login');
 };
 window.closeAuthModal = function() {
   stopQrLoginListener();
   const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
-  modal.classList.remove('opacity-100'); modal.classList.add('opacity-0', 'pointer-events-none'); content.classList.add('translate-y-full');
+  if (modal && content) { modal.classList.remove('opacity-100'); modal.classList.add('opacity-0', 'pointer-events-none'); content.classList.add('translate-y-full'); }
 };
+function applyUserDataToInterface() {
+  let displayNick = currentUserData.nickname;
+  if (!displayNick && currentUserData.pubkey) displayNick = '@' + NostrTools.nip19.npubEncode(currentUserData.pubkey).substring(0, 12) + '...';
+  if (!displayNick) displayNick = '@nostr_user';
+  const profileDisp = document.getElementById('profileUsernameDisplay'), postNameEl = document.getElementById('postAuthorName');
+  if (profileDisp) profileDisp.innerText = displayNick;
+  if (postNameEl) postNameEl.innerText = displayNick;
+  if (currentUserData.avatarUrl) setAvatarEverywhere(currentUserData.avatarUrl);
+}
 </script>
 </body>
 </html>
