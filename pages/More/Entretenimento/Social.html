@@ -217,6 +217,13 @@ video.message-gif-video::-webkit-media-controls{display:none!important}
 .user-profile-links{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:10px}
 .user-profile-link-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:9999px;background:#f5f3ff;border:1px solid rgba(124,58,237,.22);color:#7c3aed;font-size:11px;font-weight:600;text-decoration:none;max-width:100%;word-break:break-all;transition:background-color .15s ease,border-color .15s ease}
 .user-profile-link-chip:hover{background:#ede9fe;border-color:rgba(124,58,237,.4)}
+.fb-interactive-title{font-size:16px;font-weight:700;color:#111827;margin-bottom:8px;line-height:1.3;word-break:break-word}
+#interactiveAppModal{display:none;position:fixed;inset:0;z-index:80;background:rgba(17,24,39,.72);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:12px}
+#interactiveAppModal.open{display:flex}
+.interactive-modal-card{background:#ffffff;width:100%;max-width:980px;height:min(88vh,820px);border-radius:18px;border:1px solid #e5e7eb;box-shadow:0 24px 60px rgba(0,0,0,.3);display:flex;flex-direction:column;overflow:hidden}
+.interactive-modal-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;background:#ffffff;border-bottom:1px solid #e5e7eb;flex-shrink:0}
+.interactive-modal-stage{flex:1 1 0;min-height:0;width:100%;background:#f8fafc;position:relative}
+.interactive-modal-stage iframe{width:100%;height:100%;border:0;display:block;background:#ffffff}
 @media (max-width:768px){.fb-media-wrap,.fb-media-wrap img,.fb-media-wrap video,.media-carousel,.media-carousel-track,.media-carousel-slide,.safe-video-blocked{max-height:min(65vh,520px)}}
 @media (min-width:768px){.desktop-feed-col{flex:1 1 0;min-width:0;max-width:none}.desktop-feed-col #section-feed{max-width:580px;margin-left:auto;margin-right:auto;width:100%}.desktop-post-col{flex:0 0 320px;width:320px;max-width:320px;position:sticky;top:1.5rem;align-self:flex-start;max-height:calc(100vh - 3rem);overflow-y:auto}#section-postar.md-desktop-show{display:block!important}#nav-postar-li{display:none!important}#section-menu{max-width:640px;margin-left:auto;margin-right:auto;position:relative;left:3.5rem}}
 </style>
@@ -357,9 +364,24 @@ video.message-gif-video::-webkit-media-controls{display:none!important}
 <span class="inline-flex items-center gap-1 text-gray-500"><i class="fa-brands fa-reddit text-orange-500"></i>Reddit</span>
 </div>
 </div>
-<div id="especialPostOptionsContainer" class="px-4 pb-3 hidden">
+<div id="especialPostOptionsContainer" class="px-4 pb-3 hidden space-y-3">
 <div class="special-post-options-list" role="group">
 <button type="button" data-special-option="interativos" onclick="selectSpecialPostOption('interativos')" class="special-post-horizontal-btn"><span class="special-post-horizontal-btn-left"><span class="special-post-horizontal-btn-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></span><span>interativos</span></span><i class="fa-solid fa-chevron-right text-[10px]"></i></button>
+</div>
+<div id="interactiveMicroAppForm" class="hidden pt-2 border-t border-gray-100 space-y-3">
+<div class="space-y-1">
+<label for="interactiveTitleInput" class="block text-xs font-semibold text-gray-700">Título do micro app ou jogo</label>
+<input type="text" id="interactiveTitleInput" maxlength="120" placeholder="Ex: Labirinto Neon ou Quiz Rápido" class="w-full text-xs px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-secondary">
+</div>
+<div class="space-y-1">
+<label for="interactiveCoverInput" class="block text-xs font-semibold text-gray-700">Capa (URL da imagem)</label>
+<input type="url" id="interactiveCoverInput" placeholder="https://exemplo.com/capa.png" class="w-full text-xs px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-secondary">
+</div>
+<div class="space-y-1">
+<label for="interactiveHtmlInput" class="block text-xs font-semibold text-gray-700">Código HTML do micro app / jogo</label>
+<textarea id="interactiveHtmlInput" rows="6" placeholder="<!DOCTYPE html><html><body>...</body></html>" class="w-full text-xs font-mono px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-secondary resize-y"></textarea>
+</div>
+<button type="button" id="publishInteractiveAppBtn" onclick="publishInteractiveMicroApp()" class="w-full bg-secondary text-white py-2.5 rounded-xl text-xs font-semibold hover:opacity-95 transition">Publicar Interativo</button>
 </div>
 </div>
 <div id="publishPostSubmitContainer" class="p-4 bg-gray-50 border-t border-gray-100">
@@ -370,6 +392,25 @@ video.message-gif-video::-webkit-media-controls{display:none!important}
 </div>
 </div>
 </main>
+
+<div id="interactiveAppModal" role="dialog" aria-modal="true" aria-label="Interagir com micro app" onclick="if(event.target===this)closeInteractiveAppModal()">
+  <div class="interactive-modal-card" onclick="event.stopPropagation()">
+    <div class="interactive-modal-header">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-secondary/10 text-secondary flex items-center justify-center flex-shrink-0">
+          <i class="fa-solid fa-gamepad text-sm"></i>
+        </div>
+        <h3 id="interactiveAppModalTitle" class="font-bold text-sm text-gray-900 truncate">Micro App Interativo</h3>
+      </div>
+      <button type="button" onclick="closeInteractiveAppModal()" title="Fechar" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 flex items-center justify-center flex-shrink-0 transition">
+        <i class="fa-solid fa-xmark text-sm"></i>
+      </button>
+    </div>
+    <div class="interactive-modal-stage">
+      <iframe id="interactiveAppIframe" sandbox="allow-scripts allow-forms allow-popups allow-modals" title="Micro App"></iframe>
+    </div>
+  </div>
+</div>
 
 <div id="postDiscussionModal" role="dialog" aria-modal="true" aria-label="Discussão do post">
   <div class="discussion-modal-header">
@@ -612,6 +653,73 @@ const SPECIAL_POST_OPTIONS = ['interativos'];
 const PAGE_ORIGIN_TAG = 'loresocial-page-post';
 const DISCUSSION_REPLY_TAG = 'loresocial-post-discussion';
 const VISIBILITY_TAGS = { 'publico': 'Público', 'amigos': 'Amigos', 'so-seguidores': 'Só seguidores' };
+
+function getInteractivePayloadFromEvent(ev) {
+  if (!ev) return null;
+  const isInteractive = Array.isArray(ev.tags) && ev.tags.some(t => t[0] === 't' && t[1] === 'interativos');
+  if (!isInteractive) return null;
+  try {
+    const parsed = JSON.parse(ev.content || '{}');
+    if (parsed && typeof parsed === 'object' && typeof parsed.html === 'string') {
+      return {
+        title: String(parsed.title || '').trim() || 'Micro App Interativo',
+        cover: String(parsed.cover || '').trim(),
+        html: parsed.html
+      };
+    }
+  } catch {}
+  return null;
+}
+function isInteractivePost(ev) {
+  return !!getInteractivePayloadFromEvent(ev);
+}
+window.openInteractiveAppModal = function(postId, event) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  const ev = cachedEvents.find(x => x.id === postId);
+  const data = getInteractivePayloadFromEvent(ev);
+  if (!data || !data.html) return;
+  closeAllPostMenus(); closeEmojiReactionPopup(); closeParaVoceDropdown(); closePostDiscussionModal();
+  const modal = document.getElementById('interactiveAppModal');
+  const titleEl = document.getElementById('interactiveAppModalTitle');
+  const iframeEl = document.getElementById('interactiveAppIframe');
+  if (!modal || !iframeEl) return;
+  if (titleEl) titleEl.textContent = data.title;
+  iframeEl.srcdoc = data.html;
+  modal.classList.add('open');
+  lockPageScrollForDiscussion();
+};
+window.closeInteractiveAppModal = function() {
+  const modal = document.getElementById('interactiveAppModal');
+  const iframeEl = document.getElementById('interactiveAppIframe');
+  if (iframeEl) iframeEl.srcdoc = '';
+  modal?.classList.remove('open');
+  unlockPageScrollForDiscussion();
+};
+window.publishInteractiveMicroApp = async function() {
+  if (!currentUserData.privateKey) { alert('Faça login primeiro.'); openAuthModal(); return; }
+  const title = (document.getElementById('interactiveTitleInput')?.value || '').trim();
+  const cover = (document.getElementById('interactiveCoverInput')?.value || '').trim();
+  const html = (document.getElementById('interactiveHtmlInput')?.value || '').trim();
+  if (!title) { alert('Informe o título do micro app ou jogo.'); return; }
+  if (!html) { alert('Insira o código HTML do micro app ou jogo.'); return; }
+  const btn = document.getElementById('publishInteractiveAppBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const payload = JSON.stringify({ app: 'LorePlay', type: 'interactive-microapp', title, cover, html });
+    const tags = [['t', PAGE_ORIGIN_TAG], ['t', 'post-especial'], ['t', 'interativos'], ['client', 'LorePlay']];
+    if (cover) tags.push(['image', cover]);
+    const signedEvent = NostrTools.finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: payload }, currentUserData.privateKey);
+    await Promise.any(pool.publish(RELAYS, signedEvent));
+    alert('Interativo publicado!');
+    if (document.getElementById('interactiveTitleInput')) document.getElementById('interactiveTitleInput').value = '';
+    if (document.getElementById('interactiveCoverInput')) document.getElementById('interactiveCoverInput').value = '';
+    if (document.getElementById('interactiveHtmlInput')) document.getElementById('interactiveHtmlInput').value = '';
+    setPostCreationMode('normal');
+    switchSection('feed');
+    await fetchNostrFeed();
+  } catch { alert('Erro ao publicar interativo.'); }
+  finally { if (btn) btn.disabled = false; }
+};
 
 function persistDeletedIds() { localStorage.setItem(DELETED_IDS_KEY, JSON.stringify([...deletedEventIds])); }
 function isDeletedEvent(ev) { if (!ev) return true; return deletedEventIds.has(ev.id); }
@@ -860,11 +968,13 @@ function syncRestrictedModeCardVisibility(activeSectionId) {
 }
 function syncPostModeView() {
   const isEspecial = postCreationMode === 'especial';
+  const isInteractiveSelected = isEspecial && selectedSpecialPostOption === 'interativos';
   document.getElementById('togglePostNormal')?.classList.toggle('active', !isEspecial);
   document.getElementById('togglePostEspecial')?.classList.toggle('active', isEspecial);
   document.getElementById('normalPostMediaField')?.classList.toggle('hidden', isEspecial);
   document.getElementById('discussionPromptField')?.classList.toggle('hidden', isEspecial);
   document.getElementById('especialPostOptionsContainer')?.classList.toggle('hidden', !isEspecial);
+  document.getElementById('interactiveMicroAppForm')?.classList.toggle('hidden', !isInteractiveSelected);
   document.getElementById('postVisibilityContainer')?.classList.toggle('hidden', isEspecial);
   document.getElementById('publishPostSubmitContainer')?.classList.toggle('hidden', isEspecial);
 }
@@ -882,6 +992,7 @@ window.selectSpecialPostOption = function(optionKey) {
   document.querySelectorAll('#especialPostOptionsContainer [data-special-option]').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-special-option') === optionKey);
   });
+  syncPostModeView();
 };
 window.selectPostVisibilityTag = function(tag) {
   if (!VISIBILITY_TAGS[tag]) return;
@@ -1102,7 +1213,7 @@ function buildYoutubeWatchUrlFromLink(raw) {
 }
 
 function getPostOriginPlatformUrl(ev) {
-  if (!ev) return '';
+  if (!ev || isInteractivePost(ev)) return '';
   const candidates = [];
   if (Array.isArray(ev.tags)) ev.tags.forEach(t => { if (['embed', 'url', 'r', 'image', 'video'].includes(t[0]) && t[1]) candidates.push(String(t[1]).trim()); });
   const textUrls = String(ev.content || '').match(/https?:\/\/[^\s]+/gi) || [];
@@ -1317,11 +1428,17 @@ window.handleFeedPostCardClick = function(postId, event) {
     const interactive = event.target.closest('button, a, input, textarea, select, iframe, video, twitter-widget, .twitter-tweet, .fb-post-menu, .fb-reaction-trigger-wrap, .fb-access-origin-btn, .fb-avatar, .fb-author, .safe-media-wrapper, .safe-video-blocked, .media-carousel-btn, .media-carousel-dot');
     if (interactive) return;
   }
+  const ev = cachedEvents.find(x => x.id === postId);
+  if (ev && isInteractivePost(ev)) {
+    openInteractiveAppModal(postId, event);
+    return;
+  }
   openPostDiscussionModal(postId);
 };
 window.openPostDiscussionModal = async function(postId) {
   const ev = cachedEvents.find(x => x.id === postId);
   if (!ev || isDeletedEvent(ev)) return;
+  if (isInteractivePost(ev)) { openInteractiveAppModal(postId); return; }
   closeAllPostMenus(); closeEmojiReactionPopup(); closeParaVoceDropdown(); closeDiscussionIgModal();
   activeDiscussionPostId = postId;
   const modal = document.getElementById('postDiscussionModal');
@@ -1699,14 +1816,14 @@ window.addEventListener('DOMContentLoaded', () => {
     if (activeDiscussionPostId) positionPostDiscussionModal();
   });
   window.addEventListener('wheel', (e) => {
-    if (!activeDiscussionPostId) return;
+    if (!activeDiscussionPostId && !document.getElementById('interactiveAppModal')?.classList.contains('open')) return;
     const allowedScrollArea = e.target.closest('.discussion-pinned-post, .discussion-chat-area, #discussionIgModal .ig-grid');
     if (!allowedScrollArea) {
       e.preventDefault();
     }
   }, { passive: false });
   window.addEventListener('touchmove', (e) => {
-    if (!activeDiscussionPostId) return;
+    if (!activeDiscussionPostId && !document.getElementById('interactiveAppModal')?.classList.contains('open')) return;
     const allowedScrollArea = e.target.closest('.discussion-pinned-post, .discussion-chat-area, #discussionIgModal .ig-grid');
     if (!allowedScrollArea) {
       e.preventDefault();
@@ -1714,7 +1831,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }, { passive: false });
   let lastScrollY = window.scrollY;
   window.addEventListener('scroll', () => {
-    if (activeDiscussionPostId) return;
+    if (activeDiscussionPostId || document.getElementById('interactiveAppModal')?.classList.contains('open')) return;
     if (paraVoceDropdownOpen) positionParaVoceDropdown();
     if (activeEmojiPickerPostId) positionEmojiReactionPopup();
     const currentScrollY = window.scrollY;
@@ -1846,12 +1963,15 @@ function isExplicitEvent(ev) {
       if ((t0 === 'image' || t0 === 'video' || t0 === 'url' || t0 === 'r') && isBlockedDomain(t1)) return true;
     }
   }
-  const content = (ev.content || '').toLowerCase();
-  if (EXPLICIT_TERMS.some(term => content.includes(term))) return true;
-  return (content.match(/(https?:\/\/[^\s]+)/gi) || []).some(u => isBlockedDomain(u));
+  if (!isInteractivePost(ev)) {
+    const content = (ev.content || '').toLowerCase();
+    if (EXPLICIT_TERMS.some(term => content.includes(term))) return true;
+    return (content.match(/(https?:\/\/[^\s]+)/gi) || []).some(u => isBlockedDomain(u));
+  }
+  return false;
 }
 function isLinkOnlyPost(ev) {
-  if (!ev) return false;
+  if (!ev || isInteractivePost(ev)) return false;
   let content = (ev.content || '').trim(); if (!content) return false;
   content = content.replace(/(https?:\/\/[^\s]+\.(?:png|jpg|jpeg|webp|mp4|webm))(?:\?[^\s]*)?/gi, '');
   content = content.replace(/https?:\/\/[^\s]+/gi, (u) => (parseSocialEmbed(u) ? '' : u));
@@ -1921,6 +2041,14 @@ function buildCarouselHtml(mediaItems) {
   return `<div id="${id}" class="media-carousel" data-index="0"><div class="media-carousel-track">${slidesHtml}</div><button type="button" class="media-carousel-btn prev" onclick="event.stopPropagation();carouselGo('${id}',-1)"><i class="fa-solid fa-chevron-left text-xs"></i></button><button type="button" class="media-carousel-btn next" onclick="event.stopPropagation();carouselGo('${id}',1)"><i class="fa-solid fa-chevron-right text-xs"></i></button><div class="media-carousel-counter">1/${mediaItems.length}</div><div class="media-carousel-dots">${dots}</div></div>`;
 }
 function extractMediaAndCleanText(ev) {
+  const interactive = getInteractivePayloadFromEvent(ev);
+  if (interactive) {
+    return {
+      cleanContent: '',
+      titleHtml: `<h4 class="fb-interactive-title">${escapeHtml(interactive.title)}</h4>`,
+      mediaHtml: interactive.cover ? buildImageHtml(interactive.cover) : ''
+    };
+  }
   const mediaItems = []; let cleanContent = ev.content || ''; const seen = new Set();
   function pushMedia(html, key) { if (!html || (key && seen.has(key))) return; if (key) seen.add(key); mediaItems.push(html); }
   if (ev.tags?.length) {
@@ -1953,7 +2081,7 @@ function extractMediaAndCleanText(ev) {
   });
   cleanContent = cleanContent.replace(/(https?:\/\/[^\s]+\.(?:png|jpe?g|webp|avif|bmp|svg))(?:\?[^\s]*)?/gi, (url) => { pushMedia(buildImageHtml(url), url); return ''; });
   cleanContent = cleanContent.replace(/(https?:\/\/[^\s]+\.(?:mp4|webm|ogg|mov))(?:\?[^\s]*)?/gi, (url) => { pushMedia(buildVideoHtml(url), url); return ''; });
-  return { cleanContent: cleanContent.trim(), mediaHtml: mediaItems.length >= 2 ? buildCarouselHtml(mediaItems) : (mediaItems[0] || '') };
+  return { cleanContent: cleanContent.trim(), titleHtml: '', mediaHtml: mediaItems.length >= 2 ? buildCarouselHtml(mediaItems) : (mediaItems[0] || '') };
 }
 function extractHashtags(text) {
   if (!text) return [];
@@ -2131,7 +2259,7 @@ window.toggleEmojiReactionMenu = function(postId, triggerEl, event) {
   activeEmojiPickerPostId = postId; activeEmojiPickerAnchorEl = triggerEl;
   renderEmojiPickerPopupContent(postId); popup.classList.add('open'); positionEmojiReactionPopup();
 };
-function buildReactionsSectionHtml(postId, originUrl = '', inDiscussionModal = false) {
+function buildReactionsSectionHtml(postId, originUrl = '', inDiscussionModal = false, isInteractive = false) {
   const summaryChips = REACTION_EMOJIS.map(emoji => {
     const count = getEmojiCountForPost(postId, emoji);
     if (count <= 0) return '';
@@ -2143,8 +2271,12 @@ function buildReactionsSectionHtml(postId, originUrl = '', inDiscussionModal = f
     ? `<div class="fb-stats" ${summaryIdAttr} data-reaction-summary="${postId}">${summaryChips}</div>`
     : `<div class="fb-stats hidden" ${summaryIdAttr} data-reaction-summary="${postId}"></div>`;
   const hasReacted = hasAnyUserReactionOnPost(postId);
-  const discussBtnHtml = inDiscussionModal ? '' : `<button type="button" onclick="openPostDiscussionModal('${postId}')" class="fb-react-main-btn"><i class="fa-regular fa-comment text-sm"></i><span>Discutir</span></button>`;
-  const reactTriggerHtml = `<div class="fb-reaction-trigger-wrap"><button type="button" data-react-trigger="${postId}" onclick="toggleEmojiReactionMenu('${postId}',this,event)" class="fb-react-main-btn ${hasReacted ? 'has-reacted' : ''}"><i class="fa-regular fa-face-smile text-sm"></i><span>Reagir</span></button>${discussBtnHtml}</div>`;
+  const actionBtnHtml = inDiscussionModal
+    ? ''
+    : (isInteractive
+      ? `<button type="button" onclick="openInteractiveAppModal('${postId}', event)" class="fb-react-main-btn text-secondary"><i class="fa-solid fa-gamepad text-sm"></i><span>Interagir</span></button>`
+      : `<button type="button" onclick="openPostDiscussionModal('${postId}')" class="fb-react-main-btn"><i class="fa-regular fa-comment text-sm"></i><span>Discutir</span></button>`);
+  const reactTriggerHtml = `<div class="fb-reaction-trigger-wrap"><button type="button" data-react-trigger="${postId}" onclick="toggleEmojiReactionMenu('${postId}',this,event)" class="fb-react-main-btn ${hasReacted ? 'has-reacted' : ''}"><i class="fa-regular fa-face-smile text-sm"></i><span>Reagir</span></button>${actionBtnHtml}</div>`;
   const accessBtnHtml = originUrl ? `<button type="button" onclick="openPostOriginPlatform('${postId}',event)" class="fb-access-origin-btn" title="${escapeAttr(originUrl)}"><i class="fa-solid fa-arrow-up-right-from-square text-[11px]"></i><span>Acessar conteúdo</span></button>` : '';
   return `${summaryBar}<div class="fb-reactions-bar">${reactTriggerHtml}${accessBtnHtml}</div>`;
 }
@@ -2265,9 +2397,10 @@ window.reactWithEmoji = async function(postId, emoji, btnEl) {
 function buildFbPostHtml(ev, p, options = {}) {
   const compact = options.compact || false;
   const inDiscussionModal = options.inDiscussionModal || false;
+  const isInteractive = isInteractivePost(ev);
   const displayName = '@' + p.name;
   const timeAgo = new Date(ev.created_at * 1000).toLocaleDateString('pt-BR');
-  const { cleanContent, mediaHtml } = extractMediaAndCleanText(ev);
+  const { cleanContent, titleHtml, mediaHtml } = extractMediaAndCleanText(ev);
   const originUrl = getPostOriginPlatformUrl(ev);
   const socialSource = originUrl ? parseSocialEmbed(originUrl) : null;
   const platformBadgeHtml = socialSource && SOCIAL_PLATFORMS[socialSource.platform]
@@ -2302,9 +2435,9 @@ function buildFbPostHtml(ev, p, options = {}) {
     : `<div class="fb-post-menu" onclick="event.stopPropagation()"><button type="button" class="fb-post-menu-btn" onclick="togglePostMenu('${ev.id}', event)" title="Opções"><i class="fa-solid fa-ellipsis-vertical"></i></button><div id="post-menu-${ev.id}" class="fb-post-menu-dropdown"><button type="button" class="fb-post-menu-item" onclick="toggleFollowFromPost('${ev.pubkey}', event)"><i class="fa-solid ${isFollowing ? 'fa-user-check' : 'fa-user-plus'}"></i>${isFollowing ? 'Deixar de seguir' : 'Seguir'}</button><button type="button" class="fb-post-menu-item" onclick="prioritizeCreator('${ev.pubkey}', event)"><i class="fa-solid fa-arrow-up"></i>${isPrioritized ? 'Remover prioridade' : 'Priorizar criador'}</button><button type="button" class="fb-post-menu-item ${isDismissed ? '' : 'danger'}" onclick="dismissCreator('${ev.pubkey}', event)"><i class="fa-solid fa-eye-slash"></i>${isDismissed ? 'Parar de desprezar' : 'Desprezar criador'}</button></div></div>`;
   const followingBadge = isFollowing ? '<span>·</span><span class="text-secondary font-medium text-[12px]">Seguindo</span>' : '';
   const prioBadge = isPrioritized ? '<span>·</span><span class="text-amber-600 font-medium text-[12px]">Priorizado</span>' : '';
-  const reactionsHtml = buildReactionsSectionHtml(ev.id, originUrl, inDiscussionModal);
+  const reactionsHtml = buildReactionsSectionHtml(ev.id, originUrl, inDiscussionModal, isInteractive);
   const clickAttr = inDiscussionModal ? '' : `onclick="handleFeedPostCardClick('${ev.id}', event)"`;
-  return `<div class="fb-post" ${clickAttr}><div class="fb-post-inner"><div class="fb-post-header"><div class="fb-avatar ${avSize}" onclick="openUserProfileModal('${ev.pubkey}')">${avatar}</div><div class="min-w-0 flex-1"><div class="flex items-center gap-2 flex-wrap"><div class="fb-author" onclick="openUserProfileModal('${ev.pubkey}')">${escapeHtml(displayName)}</div>${followBtn}</div><div class="fb-meta"><span>${timeAgo}</span>${platformBadgeHtml}${visBadge}${followingBadge}${prioBadge}<span>·</span><button type="button" onclick="translatePostText('${ev.id}','${esc}')" class="text-[12px] text-secondary font-medium hover:underline">Traduzir</button></div></div>${menuHtml}</div>${warning}${discussionPromptHtml}${textHtml}<div id="translation-${ev.id}" class="hidden mb-2"></div></div>${mediaHtml || ''}${reactionsHtml}</div>`;
+  return `<div class="fb-post" ${clickAttr}><div class="fb-post-inner"><div class="fb-post-header"><div class="fb-avatar ${avSize}" onclick="openUserProfileModal('${ev.pubkey}')">${avatar}</div><div class="min-w-0 flex-1"><div class="flex items-center gap-2 flex-wrap"><div class="fb-author" onclick="openUserProfileModal('${ev.pubkey}')">${escapeHtml(displayName)}</div>${followBtn}</div><div class="fb-meta"><span>${timeAgo}</span>${platformBadgeHtml}${visBadge}${followingBadge}${prioBadge}<span>·</span><button type="button" onclick="translatePostText('${ev.id}','${esc}')" class="text-[12px] text-secondary font-medium hover:underline">Traduzir</button></div></div>${menuHtml}</div>${warning}${titleHtml}${discussionPromptHtml}${textHtml}<div id="translation-${ev.id}" class="hidden mb-2"></div></div>${mediaHtml || ''}${reactionsHtml}</div>`;
 }
 window.closeAllPostMenus = function() { document.querySelectorAll('.fb-post-menu-dropdown.open').forEach(el => el.classList.remove('open')); };
 window.togglePostMenu = function(postId, event) {
@@ -2684,6 +2817,7 @@ window.publishNostrNote = async function() {
   const visTag = VISIBILITY_TAGS[selectedVisibilityTag] ? selectedVisibilityTag : 'publico';
   const modeTag = postCreationMode === 'especial' ? 'post-especial' : 'post-normal';
   if (postCreationMode === 'especial') {
+    if (selectedSpecialPostOption === 'interativos') { await publishInteractiveMicroApp(); return; }
     if (!selectedSpecialPostOption) { alert('Escolha uma opção de post especial.'); return; }
     const tags = [['t', PAGE_ORIGIN_TAG], ['t', modeTag], ['t', selectedSpecialPostOption], ['client', 'LorePlay']];
     try {
@@ -2818,8 +2952,9 @@ function _renderFeedsInternal() {
       if (!tags.some(t => allowed.includes(t)) && !allowed.some(t => contentLower.includes(t))) return;
     }
     if (qLower) {
+      const inter = getInteractivePayloadFromEvent(ev);
       const authorName = (p.name || '').toLowerCase();
-      const contentLower = (ev.content || '').toLowerCase();
+      const contentLower = (inter ? inter.title : (ev.content || '')).toLowerCase();
       const promptLower = getDiscussionPromptFromEvent(ev).toLowerCase();
       const eventTags = [...(ev.tags || []).filter(t => t[0] === 't').map(t => String(t[1]).toLowerCase()), ...extractHashtags(ev.content || '')];
       const matchesText = contentLower.includes(qLower) || promptLower.includes(qLower) || authorName.includes(qLower.replace(/^@/, ''));
@@ -2827,83 +2962,72 @@ function _renderFeedsInternal() {
       if (!matchesText && !matchesTag) return;
     }
     html += buildFbPostHtml(ev, p);
-    postCount += 1;
-    if (postCount % PARTNER_EVERY === 0 && partnerCampaigns.length) html += buildPartnerPostHtml(nextPartnerCampaign());
+    postCount++;
+    if (postCount % PARTNER_EVERY === 0) { const partnerHtml = buildPartnerPostHtml(nextPartnerCampaign()); if (partnerHtml) html += partnerHtml; }
   });
-  const emptyMsg = rawQuery
-    ? `Nenhum post encontrado para "${rawQuery}".`
-    : (paraVoceSubfeed === 'meus-post' && !currentUserData.pubkey
-      ? 'Faça login para ver seus posts.'
-      : (paraVoceSubfeed === 'seguindo'
-        ? 'Nenhum post das pessoas que você segue.'
-        : (paraVoceSubfeed === 'amigos' ? 'Nenhum post de amigos encontrado.' : 'Nenhum post encontrado.')));
-  feed.innerHTML = html || `<div class="p-6 text-center text-xs text-gray-500">${emptyMsg}</div>`;
-  if (safeMode) setTimeout(() => scanAndClassifyImages(), 500);
-}
-function applyUserDataToInterface() {
-  const profileDisplay = document.getElementById('profileUsernameDisplay');
-  if (profileDisplay && currentUserData.nickname) profileDisplay.innerText = currentUserData.nickname;
-  const accessKeyInput = document.getElementById('accessKeyInput');
-  if (accessKeyInput && currentUserData.privateKey) { try { accessKeyInput.value = NostrTools.nip19.nsecEncode(currentUserData.privateKey); } catch {} }
-  const postAuthorName = document.getElementById('postAuthorName');
-  if (postAuthorName && currentUserData.nickname) postAuthorName.innerText = currentUserData.nickname;
-  if (currentUserData.avatarUrl) setAvatarEverywhere(currentUserData.avatarUrl);
-  const p = profileCache.get(currentUserData.pubkey);
-  const session = JSON.parse(localStorage.getItem('nostr_session') || '{}');
-  updateProfileAboutDisplay(p?.about || session.about || '');
+  if (!html) {
+    const emptyMsgs = { 'seguindo': 'Você ainda não segue ninguém com posts nesta página.', 'amigos': 'Nenhum post de amigos ou criadores priorizados.', 'meus-post': 'Você ainda não publicou nenhum post nesta página.' };
+    const msg = rawQuery ? `Nenhum resultado para "${escapeHtml(rawQuery)}".` : (emptyMsgs[paraVoceSubfeed] || 'Nenhuma publicação encontrada.');
+    feed.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">${msg}</div>`;
+    return;
+  }
+  feed.innerHTML = html;
+  if (safeMode) setTimeout(() => scanAndClassifyImages(), 400);
 }
 window.switchSection = function(sectionId) {
-  closeEmojiReactionPopup(); closePostDiscussionModal();
-  document.querySelectorAll('.content-section').forEach(s => s.classList.add('hidden'));
-  document.getElementById('section-' + sectionId)?.classList.remove('hidden');
-  setParaVoceTabActiveState(sectionId === 'feed');
-  const postSection = document.getElementById('section-postar');
+  closeParaVoceDropdown(); closeEmojiReactionPopup();
   const isDesktop = window.innerWidth >= 768;
-  if (isDesktop) {
-    if (sectionId === 'feed' || sectionId === 'postar') {
-      postSection?.classList.remove('hidden'); postSection?.classList.add('md-desktop-show');
-      if (sectionId === 'postar') {
-        document.getElementById('section-feed')?.classList.remove('hidden');
-        setParaVoceTabActiveState(true); sectionId = 'feed';
-      }
-    } else {
-      postSection?.classList.remove('md-desktop-show'); postSection?.classList.add('hidden');
-    }
+  const targetSection = document.getElementById('section-' + sectionId);
+  if (!targetSection) return;
+  document.querySelectorAll('.content-section').forEach(sec => { sec.classList.add('hidden'); sec.classList.remove('md-desktop-show'); });
+  if (isDesktop && sectionId === 'menu') {
+    targetSection.classList.remove('hidden');
+    document.getElementById('section-postar')?.classList.add('md-desktop-show');
+  } else if (isDesktop) {
+    document.getElementById('section-feed')?.classList.remove('hidden');
+    document.getElementById('section-postar')?.classList.add('md-desktop-show');
+    if (sectionId === 'postar') document.querySelector('#section-postar textarea, #section-postar input')?.focus();
+  } else {
+    targetSection.classList.remove('hidden');
+    if (sectionId === 'postar') { document.getElementById('bottomNavbar')?.classList.add('nav-hidden'); setTimeout(() => { document.getElementById('bottomNavbar')?.classList.remove('nav-hidden'); }, 350); }
   }
   syncRestrictedModeCardVisibility(sectionId);
-  const topMenu = document.getElementById('nav-menu-top');
-  if (topMenu) {
-    if (sectionId === 'menu') {
-      topMenu.classList.add('active-menu', 'text-secondary');
-      topMenu.classList.remove('text-gray-400');
-    } else {
-      topMenu.classList.remove('active-menu', 'text-secondary');
-      topMenu.classList.add('text-gray-400');
-    }
+  const menuTopBtn = document.getElementById('nav-menu-top');
+  if (menuTopBtn) {
+    const isMenuActive = sectionId === 'menu';
+    menuTopBtn.classList.toggle('active-menu', isMenuActive);
+    menuTopBtn.classList.toggle('text-secondary', isMenuActive);
+    menuTopBtn.classList.toggle('text-gray-400', !isMenuActive);
   }
   document.querySelectorAll('.nav-link').forEach(link => {
-    link.classList.remove('text-secondary'); link.classList.add('text-gray-700');
+    link.classList.remove('text-secondary', 'font-semibold'); link.classList.add('text-gray-700', 'font-medium');
     link.querySelector('i')?.classList.remove('text-secondary');
-    const span = link.querySelector('span');
-    if (span) { span.classList.remove('font-semibold'); span.classList.add('font-medium'); }
   });
-  const active = document.getElementById('nav-' + sectionId);
-  if (active) {
-    active.classList.add('text-secondary'); active.classList.remove('text-gray-700');
-    active.querySelector('i')?.classList.add('text-secondary');
-    const span = active.querySelector('span');
-    if (span) { span.classList.add('font-semibold'); span.classList.remove('font-medium'); }
-  }
+  const activeNav = document.getElementById('nav-' + sectionId);
+  if (activeNav) { activeNav.classList.add('text-secondary', 'font-semibold'); activeNav.classList.remove('text-gray-700', 'font-medium'); activeNav.querySelector('i')?.classList.add('text-secondary'); }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 };
-function openAuthModal() {
-  const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
-  if (modal && content) { modal.classList.remove('pointer-events-none', 'opacity-0'); modal.classList.add('opacity-100'); content.classList.remove('translate-y-full'); }
+function applyUserDataToInterface() {
+  const nick = currentUserData.nickname || '@anonimo';
+  const pubDisplay = document.getElementById('profileUsernameDisplay'); if (pubDisplay) pubDisplay.innerText = nick;
+  const postName = document.getElementById('postAuthorName'); if (postName) postName.innerText = nick;
+  if (currentUserData.privateKey) {
+    try { const nsec = NostrTools.nip19.nsecEncode(currentUserData.privateKey); const accKey = document.getElementById('accessKeyInput'); if (accKey) accKey.value = nsec; } catch {}
+  }
+  if (currentUserData.avatarUrl) setAvatarEverywhere(currentUserData.avatarUrl);
 }
-function closeAuthModal() {
+window.openAuthModal = function() {
+  stopQrLoginListener();
+  const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
+  if (!modal || !content) return;
+  modal.classList.remove('pointer-events-none', 'opacity-0'); modal.classList.add('opacity-100'); content.classList.remove('translate-y-full');
+  switchAuthTab('login');
+};
+window.closeAuthModal = function() {
   stopQrLoginListener();
   const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
   if (modal && content) { modal.classList.remove('opacity-100'); modal.classList.add('opacity-0', 'pointer-events-none'); content.classList.add('translate-y-full'); }
-}
+};
 </script>
 </body>
 </html>
