@@ -349,14 +349,29 @@ const providerData={
 const TMDB_PROVIDER_ID_TO_KEY={8:'netflix',337:'disney',283:'crunchyroll',307:'globoplay',119:'prime'};
 function isAvailableProvider(key){return !!(key&&providerData[key])}
 
+// Conforme documentação TMDb: v3 usa api_key na query (ou Authorization: Bearer para token v4) e header accept: application/json
 async function tmdbFetch(endpoint,params={}){
+    const rawKey=String(TMDB_API_KEY||'').trim();
+    const isJwtOrV4Bearer=rawKey.includes('.')||rawKey.length>64;
     const url=new URL(`${TMDB_BASE}${endpoint}`);
-    url.searchParams.set('api_key',TMDB_API_KEY);
+    if(!isJwtOrV4Bearer&&rawKey){
+        url.searchParams.set('api_key',rawKey);
+    }
     url.searchParams.set('language','pt-BR');
     Object.entries(params).forEach(([k,v])=>{if(v!==undefined&&v!==null&&v!=='')url.searchParams.set(k,String(v))});
-    const res=await fetch(url.toString());
-    if(!res.ok)throw new Error(`TMDB HTTP ${res.status}`);
-    return res.json();
+
+    const headers={'accept':'application/json'};
+    if(isJwtOrV4Bearer&&rawKey){
+        headers['Authorization']=`Bearer ${rawKey}`;
+    }
+
+    const res=await fetch(url.toString(),{method:'GET',headers});
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok){
+        const msg=data.status_message||data.message||`TMDB HTTP ${res.status}`;
+        throw new Error(msg);
+    }
+    return data;
 }
 
 function mapTmdbItemToEntry(raw,forcedType,forcedProviderKey){
@@ -368,6 +383,7 @@ function mapTmdbItemToEntry(raw,forcedType,forcedProviderKey){
     const year=dateStr?dateStr.slice(0,4):'';
     const vote=raw.vote_average?`★ ${Number(raw.vote_average).toFixed(1)}`:'';
     const statusParts=[isMovie?'Filme':'Série',year,vote].filter(Boolean);
+    const poster=raw.poster_path?`${TMDB_IMG_POSTER}${raw.poster_path}`:(raw.backdrop_path?`${TMDB_IMG_POSTER}${raw.backdrop_path}`:'./Src/netflix.png');
     return{
         tmdbId,
         _dTag:`tmdb-${isMovie?'movie':'tv'}-${tmdbId}`,
@@ -375,8 +391,8 @@ function mapTmdbItemToEntry(raw,forcedType,forcedProviderKey){
         overview:raw.overview||'',
         status:statusParts.join(' · '),
         badge:isMovie?'Filme':'Série',
-        img:raw.poster_path?`${TMDB_IMG_POSTER}${raw.poster_path}`:'',
-        backdrop:raw.backdrop_path?`${TMDB_IMG_BACKDROP}${raw.backdrop_path}`:'',
+        img:poster,
+        backdrop:raw.backdrop_path?`${TMDB_IMG_BACKDROP}${raw.backdrop_path}`:poster,
         type:mediaType,
         provider:forcedProviderKey||currentProvider,
         providersList:forcedProviderKey?[providerData[forcedProviderKey]?.name].filter(Boolean):[],
@@ -389,19 +405,33 @@ async function fetchTmdbProviderCatalog(providerKey){
     const prov=providerData[providerKey];
     if(!prov)return;
     try{
+        const tvParams={include_adult:'false',include_null_first_air_dates:'false',watch_region:'BR',with_watch_providers:String(prov.id),sort_by:'popularity.desc'};
+        const movieParams={include_adult:'false',include_video:'false',watch_region:'BR',with_watch_providers:String(prov.id),sort_by:'popularity.desc'};
+
         const [tvPage1,tvPage2,moviePage1,moviePage2]=await Promise.all([
-            tmdbFetch('/discover/tv',{watch_region:'BR',with_watch_providers:prov.id,sort_by:'popularity.desc',page:1}),
-            tmdbFetch('/discover/tv',{watch_region:'BR',with_watch_providers:prov.id,sort_by:'popularity.desc',page:2}),
-            tmdbFetch('/discover/movie',{watch_region:'BR',with_watch_providers:prov.id,sort_by:'popularity.desc',page:1}),
-            tmdbFetch('/discover/movie',{watch_region:'BR',with_watch_providers:prov.id,sort_by:'popularity.desc',page:2})
+            tmdbFetch('/discover/tv',{...tvParams,page:1}),
+            tmdbFetch('/discover/tv',{...tvParams,page:2}),
+            tmdbFetch('/discover/movie',{...movieParams,page:1}),
+            tmdbFetch('/discover/movie',{...movieParams,page:2})
         ]);
-        const tvResults=[...(tvPage1.results||[]),...(tvPage2.results||[])].filter(x=>x.poster_path);
-        const movieResults=[...(moviePage1.results||[]),...(moviePage2.results||[])].filter(x=>x.poster_path);
+
+        let tvResults=[...(tvPage1.results||[]),...(tvPage2.results||[])];
+        let movieResults=[...(moviePage1.results||[]),...(moviePage2.results||[])];
+
+        // Fallback sem watch_region caso o provedor retorne vazio no recorte regional
+        if(!tvResults.length){
+            const fbTv=await tmdbFetch('/discover/tv',{include_adult:'false',with_watch_providers:String(prov.id),sort_by:'popularity.desc',page:1});
+            tvResults=fbTv.results||[];
+        }
+        if(!movieResults.length){
+            const fbMv=await tmdbFetch('/discover/movie',{include_adult:'false',with_watch_providers:String(prov.id),sort_by:'popularity.desc',page:1});
+            movieResults=fbMv.results||[];
+        }
 
         const seenTv=new Set();
         prov.series=[];
         tvResults.forEach(r=>{
-            if(seenTv.has(r.id))return;seenTv.add(r.id);
+            if(!r||seenTv.has(r.id))return;seenTv.add(r.id);
             const entry=mapTmdbItemToEntry(r,'series',providerKey);
             storeFullEntry(entry);
             prov.series.push(lightCatalogEntry(entry));
@@ -410,7 +440,7 @@ async function fetchTmdbProviderCatalog(providerKey){
         const seenMv=new Set();
         prov.movies=[];
         movieResults.forEach(r=>{
-            if(seenMv.has(r.id))return;seenMv.add(r.id);
+            if(!r||seenMv.has(r.id))return;seenMv.add(r.id);
             const entry=mapTmdbItemToEntry(r,'movies',providerKey);
             storeFullEntry(entry);
             prov.movies.push(lightCatalogEntry(entry));
@@ -418,7 +448,7 @@ async function fetchTmdbProviderCatalog(providerKey){
         prov.loaded=true;
     }catch(err){
         console.error('Erro TMDB:',err);
-        setNetworkStatus(`<span class="text-red-500"><i class="fa-solid fa-triangle-exclamation"></i> ${err.message}</span>`);
+        setNetworkStatus(`<span class="text-red-500 font-medium"><i class="fa-solid fa-triangle-exclamation"></i> TMDB: ${err.message}</span>`);
     }
 }
 
@@ -984,9 +1014,9 @@ async function searchTmdbCatalog(query){
     const q=(query||'').trim();
     if(!q){tmdbSearchResults=[];renderCatalog();return}
     try{
-        const res=await tmdbFetch('/search/multi',{query:q,page:1});
+        const res=await tmdbFetch('/search/multi',{query:q,include_adult:'false',page:1});
         tmdbSearchResults=(res.results||[])
-            .filter(r=>(r.media_type==='tv'||r.media_type==='movie')&&r.poster_path)
+            .filter(r=>r.media_type==='tv'||r.media_type==='movie')
             .map(r=>{
                 const entry=mapTmdbItemToEntry(r,r.media_type==='movie'?'movies':'series',currentProvider);
                 storeFullEntry(entry);
@@ -1100,7 +1130,9 @@ async function selectProvider(el,k){
         catalogLoading=false;
     }
     const total=(providerData[k].series.length+providerData[k].movies.length);
-    setNetworkStatus(`<span class="text-gray-500">${total} título(s) disponíveis · ${providerData[k].name} (TMDB)</span>`);
+    if(total){
+        setNetworkStatus(`<span class="text-gray-500">${total} título(s) disponíveis · ${providerData[k].name} (TMDB)</span>`);
+    }
     renderCatalog();
     rebuildBannerFromCatalog();
 }
