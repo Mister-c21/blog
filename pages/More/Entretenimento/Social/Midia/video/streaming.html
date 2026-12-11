@@ -481,7 +481,7 @@ function tmdbLangForMode(mode){return mode==='legendado'?'en-US':'pt-BR'}
 
 function buildTmdbUrl(path,params={}){
     const cleanPath=String(path||'').replace(/^\/+/,'');
-    const url=new URL(`${TMDB_API_BASE}/${cleanPath}`);
+    const url=new URL(`\( {TMDB_API_BASE}/ \){cleanPath}`);
     if(TMDB_API_KEY&&TMDB_API_KEY!=='SUA_TMDB_API_KEY_AQUI'){
         url.searchParams.set('api_key',TMDB_API_KEY);
     }
@@ -529,6 +529,9 @@ async function searchTmdbByType(mediaType,query,lang){
 
 async function resolveTmdbId(item){
     if(!item)return null;
+    // normaliza tipos legados / vindos de APIs
+    if(item.type==='movie') item.type='movies';
+    if(item.type==='tv') item.type='series';
     if(item.tmdbId&&/^\d+$/.test(String(item.tmdbId).trim()))return String(item.tmdbId).trim();
     const isMovie=item.type==='movies';
     const primaryType=isMovie?'movie':'tv';
@@ -546,7 +549,8 @@ async function resolveTmdbId(item){
         for(const lang of langs){
             const id2=await searchTmdbByType(secondaryType,q,lang);
             if(id2){
-                item.type=secondaryType;
+                // manter o vocabulário do app (movies/series), não o da API (movie/tv)
+                item.type=secondaryType==='movie'?'movies':'series';
                 return id2;
             }
         }
@@ -556,7 +560,7 @@ async function resolveTmdbId(item){
 
 async function fetchTmdbSeasonEpisodes(tmdbId,seasonNumber,mode){
     const lang=tmdbLangForMode(mode);
-    const data=await fetchTmdbJson(`tv/${encodeURIComponent(tmdbId)}/season/${encodeURIComponent(seasonNumber)}`,{language:lang});
+    const data=await fetchTmdbJson(`tv/\( {encodeURIComponent(tmdbId)}/season/ \){encodeURIComponent(seasonNumber)}`,{language:lang});
     const eps=Array.isArray(data?.episodes)?data.episodes:[];
     const map={};
     eps.forEach(ep=>{
@@ -607,16 +611,16 @@ function buildEmbedMoviesUrl(item,tmdbId,mode){
     const isMovie=item?.type==='movies';
     const mediaId=tmdbId||encodeURIComponent(item?.name||currentDetailTitle||'');
     if(isMovie){
-        return `${EMBED_MOVIES_BASE}/filme/${mediaId}`;
+        return `\( {EMBED_MOVIES_BASE}/filme/ \){mediaId}`;
     }
     const s=encodeURIComponent(activeSeason||1);
     const e=encodeURIComponent(activeEpisodeKey||1);
-    return `${EMBED_MOVIES_BASE}/serie/${mediaId}/${s}/${e}`;
+    return `\( {EMBED_MOVIES_BASE}/serie/ \){mediaId}/\( {s}/ \){e}`;
 }
 
 async function playCurrentEmbedMovies(){
     const url=buildEmbedMoviesUrl(currentItemFullData,currentTmdbId,activePlaybackAudioMode);
-    currentPlayKey=`${currentItemFullData?.type||'tv'}:${currentTmdbId||'title'}:${activePlaybackAudioMode}:${activeSeason}:${activeEpisodeKey||''}`;
+    currentPlayKey=`\( {currentItemFullData?.type||'tv'}: \){currentTmdbId||'title'}:\( {activePlaybackAudioMode}: \){activeSeason}:${activeEpisodeKey||''}`;
     skipIntroUsedForPlayKey=null;
     document.getElementById('skipIntroBtn')?.classList.remove('visible');
     showEmbedFrame(url);
@@ -701,7 +705,7 @@ function updateSearchEnginesHint(){
 }
 function openSearchEngine(engine){
     const q=encodeURIComponent(buildSmartSearchQuery());
-    const map={google:`https://www.google.com/search?q=${q}`,duckduckgo:`https://duckduckgo.com/?q=${q}`,bing:`https://www.bing.com/search?q=${q}`,youtube:`https://www.youtube.com/results?search_query=${q}`,startpage:`https://www.startpage.com/sp/search?query=${q}`,brave:`https://search.brave.com/search?q=${q}`};
+    const map={google:`https://www.google.com/search?q=\( {q}`,duckduckgo:`https://duckduckgo.com/?q= \){q}`,bing:`https://www.bing.com/search?q=\( {q}`,youtube:`https://www.youtube.com/results?search_query= \){q}`,startpage:`https://www.startpage.com/sp/search?query=\( {q}`,brave:`https://search.brave.com/search?q= \){q}`};
     if(map[engine])window.open(map[engine],'_blank','noopener,noreferrer');
 }
 
@@ -764,8 +768,8 @@ function buildShareUrl(){
 async function shareCurrentContent(){
     if(!currentDetailTitle&&!currentItemFullData){alert('Nenhum conteúdo aberto para compartilhar.');return}
     const shareUrl=buildShareUrl(),title=currentDetailTitle||currentItemFullData?.name||'LorePlay';
-    const epLabel=(activeEpisodeKey!=null&&activeEpisodeKey!=='')?` · T${activeSeason}E${activeEpisodeKey}`:'';
-    const text=`${title}${epLabel} no LorePlay`;
+    const epLabel=(activeEpisodeKey!=null&&activeEpisodeKey!=='')?` · T\( {activeSeason}E \){activeEpisodeKey}`:'';
+    const text=`\( {title} \){epLabel} no LorePlay`;
     const icon=document.getElementById('shareContentIcon'),label=document.getElementById('shareContentText');
     try{if(navigator.share){await navigator.share({title,text,url:shareUrl});return}}catch(err){if(err&&err.name==='AbortError')return}
     try{
@@ -914,7 +918,7 @@ function renderSuggestions(){
     const c=document.getElementById('suggestionsContainer');if(!c)return;
     const items=collectSuggestions(currentItemFullData);
     if(!items.length){c.innerHTML='<p class="text-xs text-gray-500">Sem sugestões no momento.</p>';return}
-    c.innerHTML=items.map(item=>{const j=JSON.stringify(item).replace(/'/g,'&#39;');return `<div class="suggest-card" onclick='openDetailModal(${JSON.stringify(item.name)},${JSON.stringify(item.img||"")},${JSON.stringify(item.status||"")},${j})'><div class="thumb"><img src="${item.img||''}" alt="" loading="lazy"></div><p>${item.name}</p></div>`}).join('');
+    c.innerHTML=items.map(item=>{const j=JSON.stringify(item).replace(/'/g,'&#39;');return `<div class="suggest-card" onclick='openDetailModal(\( {JSON.stringify(item.name)}, \){JSON.stringify(item.img||"")},\( {JSON.stringify(item.status||"")}, \){j})'><div class="thumb"><img src="\( {item.img||''}" alt="" loading="lazy"></div><p> \){item.name}</p></div>`}).join('');
 }
 function updateDetailLayoutForType(isMovie){
     const ss=document.getElementById('seasonsSection'),es=document.getElementById('episodesSection');
@@ -936,6 +940,8 @@ async function openDetailModal(title,img,desc,item=null){
     currentItemFullData=Object.assign({},full||item||{name:title,img,type:currentMediaType,provider:currentProvider});
     if(!currentItemFullData.name)currentItemFullData.name=title;
     if(!currentItemFullData.type)currentItemFullData.type=currentMediaType;
+    if(currentItemFullData.type==='movie') currentItemFullData.type='movies';
+    if(currentItemFullData.type==='tv') currentItemFullData.type='series';
 
     activePlaybackAudioMode='dublado';
     activeSeason=1;
@@ -1002,7 +1008,7 @@ function renderDetailEpisodesUI(){
     c.innerHTML=keys.map((ep,i)=>{
         const selected=String(ep)===String(activeEpisodeKey)||(activeEpisodeKey==null&&i===0);
         const epTitle=(eps[ep]&&eps[ep].name)?` title="${String(eps[ep].name).replace(/"/g,'&quot;')}"`:'';
-        return `<button type="button" onclick="selectEpisode('${ep}',this)"${epTitle} class="ep-btn w-12 h-12 rounded-xl ${selected?'bg-white text-gray-900':'bg-white/10 text-white'} font-bold text-sm shrink-0">${ep}</button>`;
+        return `<button type="button" onclick="selectEpisode('\( {ep}',this)" \){epTitle} class="ep-btn w-12 h-12 rounded-xl \( {selected?'bg-white text-gray-900':'bg-white/10 text-white'} font-bold text-sm shrink-0"> \){ep}</button>`;
     }).join('')||'<p class="text-xs text-gray-400">Nenhum</p>';
 }
 async function selectEpisode(ep,btn){
@@ -1048,7 +1054,7 @@ function updateAudioBadge(v){const e=document.getElementById('audioBadge');if(e)
 function isTitleSaved(t){return savedTitles.some(i=>i.name===t)}
 async function toggleFavorite(){if(!currentDetailTitle)return;if(isTitleSaved(currentDetailTitle))savedTitles=savedTitles.filter(i=>i.name!==currentDetailTitle);else{const t=currentItemFullData?.type==='movies'?'Filme':'Série';savedTitles.unshift({name:currentDetailTitle,type:t,img:currentDetailImg,provider:currentProvider,savedAt:Date.now()})}updateFavoriteUI();renderSavedModalList();if(window.syncUserMetaToNetwork)await window.syncUserMetaToNetwork({saved:savedTitles,history:historyTitles,progress:Object.values(progressMap)})}
 function updateFavoriteUI(){const ic=document.getElementById('favoriteIcon'),tx=document.getElementById('favoriteText');const s=isTitleSaved(currentDetailTitle);if(ic)ic.className=s?'fa-solid fa-star text-yellow-400':'fa-regular fa-star';if(tx)tx.textContent=s?'Salvo':'Favorito'}
-function renderSavedModalList(){const c=document.getElementById('savedItemsList');if(!c)return;if(!isUserLoggedIn()){c.innerHTML='<p class="text-xs text-gray-400 text-center py-6">Login no Social para sincronizar.</p>';return}c.innerHTML=savedTitles.length?savedTitles.map(i=>`<div class="flex gap-3 p-2 hover:bg-gray-50 rounded-xl cursor-pointer" onclick='openDetailModal(${JSON.stringify(i.name)},${JSON.stringify(i.img)},${JSON.stringify(i.type)})'><div class="w-14 aspect-[2/3] rounded-lg overflow-hidden bg-gray-100"><img src="${i.img}" class="w-full h-full object-cover"></div><div><p class="text-xs font-semibold truncate">${i.name}</p><p class="text-[11px] text-secondary">${i.type||''}</p></div></div>`).join(''):'<p class="text-xs text-gray-400 text-center py-6">Nenhum salvo.</p>'}
+function renderSavedModalList(){const c=document.getElementById('savedItemsList');if(!c)return;if(!isUserLoggedIn()){c.innerHTML='<p class="text-xs text-gray-400 text-center py-6">Login no Social para sincronizar.</p>';return}c.innerHTML=savedTitles.length?savedTitles.map(i=>`<div class="flex gap-3 p-2 hover:bg-gray-50 rounded-xl cursor-pointer" onclick='openDetailModal(\( {JSON.stringify(i.name)}, \){JSON.stringify(i.img)},\( {JSON.stringify(i.type)})'><div class="w-14 aspect-[2/3] rounded-lg overflow-hidden bg-gray-100"><img src=" \){i.img}" class="w-full h-full object-cover"></div><div><p class="text-xs font-semibold truncate">\( {i.name}</p><p class="text-[11px] text-secondary"> \){i.type||''}</p></div></div>`).join(''):'<p class="text-xs text-gray-400 text-center py-6">Nenhum salvo.</p>'}
 async function addToHistory(entry){if(!entry?.name)return;historyTitles=historyTitles.filter(h=>h.name!==entry.name);historyTitles.unshift({...entry,viewedAt:Date.now()});if(historyTitles.length>50)historyTitles=historyTitles.slice(0,50);renderHistoryModalList();if(window.syncUserMetaToNetwork)await window.syncUserMetaToNetwork({saved:savedTitles,history:historyTitles,progress:Object.values(progressMap)})}
 function renderHistoryModalList(){
     const c=document.getElementById('historyItemsList');if(!c)return;
@@ -1057,9 +1063,9 @@ function renderHistoryModalList(){
     c.innerHTML=historyTitles.map(i=>{
         const prog=i.progress||getProgressEntry({name:i.name,provider:i.provider,_dTag:i._dTag},i.name);
         let sub=i.type||'';
-        if(prog&&!prog.completed&&(prog.season||prog.episode)){const epPart=prog.season!=null&&prog.episode!=null?`T${prog.season}E${prog.episode} · `:'';sub=`Continuar · ${epPart}${prog.audioMode||'dublado'}`}
+        if(prog&&!prog.completed&&(prog.season||prog.episode)){const epPart=prog.season!=null&&prog.episode!=null?`T\( {prog.season}E \){prog.episode} · `:'';sub=`Continuar · \( {epPart} \){prog.audioMode||'dublado'}`}
         const itemJson=JSON.stringify({name:i.name,img:i.img||'',type:i.type||'',provider:i.provider||currentProvider,_dTag:i._dTag||null}).replace(/'/g,'&#39;');
-        return `<div class="flex gap-3 p-2 hover:bg-gray-50 rounded-xl cursor-pointer" onclick='openDetailModal(${JSON.stringify(i.name)},${JSON.stringify(i.img||"")},${JSON.stringify(i.type||"")},${itemJson})'><div class="w-14 aspect-[2/3] rounded-lg overflow-hidden bg-gray-100 relative">${i.img?`<img src="${i.img}" class="w-full h-full object-cover">`:''}</div><div class="min-w-0 flex-1"><p class="text-xs font-semibold truncate">${i.name}</p><p class="text-[11px] ${prog&&!prog.completed?'text-secondary font-semibold':'text-gray-400'}">${sub}</p></div></div>`;
+        return `<div class="flex gap-3 p-2 hover:bg-gray-50 rounded-xl cursor-pointer" onclick='openDetailModal(\( {JSON.stringify(i.name)}, \){JSON.stringify(i.img||"")},\( {JSON.stringify(i.type||"")}, \){itemJson})'><div class="w-14 aspect-[2/3] rounded-lg overflow-hidden bg-gray-100 relative">\( {i.img?`<img src=" \){i.img}" class="w-full h-full object-cover">`:''}</div><div class="min-w-0 flex-1"><p class="text-xs font-semibold truncate">${i.name}</p><p class="text-[11px] \( {prog&&!prog.completed?'text-secondary font-semibold':'text-gray-400'}"> \){sub}</p></div></div>`;
     }).join('');
 }
 function countAvailableCatalogTitles(){let n=0;Object.keys(providerData).forEach(k=>{n+=(providerData[k].series||[]).length;n+=(providerData[k].movies||[]).length});return n}
@@ -1073,7 +1079,7 @@ function getProgressListForContinue(){
         if(p._dTag&&window.__lpMediaIndex)light=window.__lpMediaIndex[p._dTag]||null;
         if(!light&&p.provider&&p.name)light=window.__lpMediaIndex?.['name:'+p.provider+'|'+p.name]||null;
         const provider=p.provider||currentProvider,type=p.type||'series';
-        const ep=(p.season!=null&&p.episode!=null)?`T${p.season}E${p.episode} · `:'';
+        const ep=(p.season!=null&&p.episode!=null)?`T\( {p.season}E \){p.episode} · `:'';
         list.push({name:p.name,img:(light&&light.img)||p.img||'',status:'Continuar · '+ep+(p.audioMode||'dublado'),badge:'Continuar',type,provider,_dTag:p._dTag||(light&&light._dTag)||null,_hasMedia:true,_progress:p});
     };
     Object.values(progressMap||{}).forEach(pushFrom);
@@ -1112,7 +1118,7 @@ function renderCatalog(){
     const start=(catalogPage-1)*ITEMS_PER_PAGE,pageItems=items.slice(start,start+ITEMS_PER_PAGE);
     g.innerHTML=pageItems.map(item=>{
         const j=JSON.stringify(item).replace(/'/g,'&#39;');
-        return`<div class="content-card" onclick='openDetailModal(${JSON.stringify(item.name)},${JSON.stringify(item.img)},${JSON.stringify(item.status||"")},${j})'><div class="content-thumb shadow-sm"><img src="${item.img}" alt="" loading="lazy">${item.badge?`<span class="absolute bottom-2 left-2 bg-black/70 text-white text-[10px] px-1.5 py-0.5 rounded">${item.badge}</span>`:''}</div><p class="text-xs font-semibold mt-2 truncate">${item.name}</p><p class="text-[11px] text-gray-400">${item.status||''}</p></div>`;
+        return`<div class="content-card" onclick='openDetailModal(\( {JSON.stringify(item.name)}, \){JSON.stringify(item.img)},\( {JSON.stringify(item.status||"")}, \){j})'><div class="content-thumb shadow-sm"><img src="\( {item.img}" alt="" loading="lazy"> \){item.badge?`<span class="absolute bottom-2 left-2 bg-black/70 text-white text-[10px] px-1.5 py-0.5 rounded">\( {item.badge}</span>`:''}</div><p class="text-xs font-semibold mt-2 truncate"> \){item.name}</p><p class="text-[11px] text-gray-400">${item.status||''}</p></div>`;
     }).join('');
     if(totalPages>1){
         const pag=document.createElement('div');pag.id='catalogPagination';pag.className='flex flex-wrap items-center justify-center gap-1 mt-6 pt-4 border-t border-gray-200 select-none';
@@ -1179,7 +1185,7 @@ function currentEpoch(ts=Date.now()){return Math.floor(ts/CRYPTO_EPOCH_MS)}
 function randomSalt(n=16){const a=new Uint8Array(n);crypto.getRandomValues(a);return Array.from(a).map(b=>b.toString(16).padStart(2,'0')).join('')}
 async function sha256Bytes(str){return new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(str)))}
 async function sha256Hex(buffer){const h=await crypto.subtle.digest('SHA-256',buffer);return Array.from(new Uint8Array(h)).map(b=>b.toString(16).padStart(2,'0')).join('')}
-async function deriveAesKey(epoch,salt){const spin=(Number(epoch)*2654435761)>>>0;const raw=await sha256Bytes(`${CRYPTO_APP_DOMAIN}|e=${epoch}|s=${salt}|r=${spin}|m=${Number(epoch)%7}`);return crypto.subtle.importKey('raw',raw,{name:'AES-GCM'},false,['encrypt','decrypt'])}
+async function deriveAesKey(epoch,salt){const spin=(Number(epoch)*2654435761)>>>0;const raw=await sha256Bytes(`\( {CRYPTO_APP_DOMAIN}|e= \){epoch}|s=\( {salt}|r= \){spin}|m=${Number(epoch)%7}`);return crypto.subtle.importKey('raw',raw,{name:'AES-GCM'},false,['encrypt','decrypt'])}
 async function encryptPayload(obj,epoch,salt){const key=await deriveAesKey(epoch,salt);const iv=crypto.getRandomValues(new Uint8Array(12));const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(obj)));const packed=new Uint8Array(iv.length+cipher.byteLength);packed.set(iv,0);packed.set(new Uint8Array(cipher),iv.length);let bin='';packed.forEach(b=>bin+=String.fromCharCode(b));return btoa(bin)}
 async function decryptPayload(b64,epoch,salt){const key=await deriveAesKey(Number(epoch),salt);const bin=atob(b64);const packed=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)packed[i]=bin.charCodeAt(i);const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:packed.slice(0,12)},key,packed.slice(12));return JSON.parse(new TextDecoder().decode(plain))}
 async function deriveUserKey(privateKeyHex){const enc=new TextEncoder();const km=await crypto.subtle.importKey('raw',enc.encode(privateKeyHex),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt:enc.encode('loreplay-stream-usermeta-v1'),iterations:100000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
