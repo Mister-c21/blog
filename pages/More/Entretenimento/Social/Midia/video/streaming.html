@@ -333,7 +333,7 @@
 <div id="detailModal" class="hidden" onclick="closeModalOnBackdrop(event,'detailModal')">
     <div id="detailShell" onclick="event.stopPropagation()">
         <div id="playerStage">
-            <iframe id="embedMoviesFrame" class="hidden" src="about:blank" allowfullscreen allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="no-referrer-when-downgrade"></iframe>
+            <iframe id="embedMoviesFrame" class="hidden" src="about:blank" allowfullscreen webkitallowfullscreen mozallowfullscreen allow="autoplay; fullscreen; encrypted-media; picture-in-picture; accelerometer; gyroscope; clipboard-write" referrerpolicy="no-referrer"></iframe>
             <video id="contentVideoPlayer" class="hidden" controls playsinline controlslist="nodownload" x-webkit-airplay="allow"></video>
             <canvas id="contentVideoUpscaleCanvas" aria-hidden="true"></canvas>
             <div id="mediaLoadingOverlay" class="hidden absolute inset-0 bg-black/70 z-20 flex flex-col items-center justify-center gap-2 px-4 text-center">
@@ -350,8 +350,9 @@
         </div>
         <div id="detailPanel" class="p-4 sm:p-6 space-y-5 no-scrollbar">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex justify-between flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-xs text-gray-300">
-                    <span>TMDB + MyEmbed</span><span class="text-secondary"><i class="fa-solid fa-shield-halved"></i> Cifrado</span>
+                <div class="flex items-center justify-between gap-2 flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-xs text-gray-300 min-w-0">
+                    <span class="truncate" id="embedStatusLabel">TMDB + MyEmbed</span>
+                    <button type="button" id="openEmbedDirectBtn" onclick="openCurrentEmbedDirect()" class="shrink-0 text-secondary hover:underline font-semibold">Abrir player</button>
                 </div>
                 <button type="button" id="editContentBtn" onclick="openEditCurrentContent()" class="hidden shrink-0 bg-secondary text-white text-xs font-bold px-3 py-2 rounded-xl"><i class="fa-solid fa-pen mr-1"></i> Editar</button>
             </div>
@@ -430,6 +431,7 @@ let currentDetailTitle='',currentDetailImg='',currentItemFullData=null,activePla
 let savedTitles=[],historyTitles=[];
 let progressMap={};
 let currentTmdbId=null;
+let currentEmbedUrl='';
 let currentSeasonsData={dublado:{},legendado:{}};
 let currentProvider='netflix',currentMediaType='series',catalogMode='series',searchQuery='',currentPlayKey=null;
 let isEditMode=false,editingBasePayload=null,catalogLoading=true;
@@ -454,12 +456,24 @@ function isAvailableProvider(key){return !!(key&&providerData[key])}
 function showEmbedFrame(src){
     const frame=document.getElementById('embedMoviesFrame');
     const video=document.getElementById('contentVideoPlayer');
+    const label=document.getElementById('embedStatusLabel');
+    currentEmbedUrl=src||'';
+    if(label)label.textContent=currentTmdbId?`TMDB ${currentTmdbId} · MyEmbed`:'MyEmbed';
     if(video){try{video.pause()}catch(_){}video.classList.add('hidden')}
-    if(frame){frame.classList.remove('hidden');frame.src=src}
+    if(frame){
+        frame.classList.remove('hidden');
+        frame.src='about:blank';
+        requestAnimationFrame(()=>{frame.src=src});
+    }
 }
 function hideEmbedFrame(){
     const frame=document.getElementById('embedMoviesFrame');
+    currentEmbedUrl='';
     if(frame){frame.classList.add('hidden');frame.src='about:blank'}
+}
+function openCurrentEmbedDirect(){
+    if(!currentEmbedUrl)return;
+    window.open(currentEmbedUrl,'_blank','noopener,noreferrer');
 }
 function setMediaLoading(show,text){const o=document.getElementById('mediaLoadingOverlay'),t=document.getElementById('mediaLoadingText');if(t&&text)t.textContent=text;if(o)o.classList.toggle('hidden',!show)}
 
