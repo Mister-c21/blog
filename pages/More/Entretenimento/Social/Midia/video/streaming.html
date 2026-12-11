@@ -531,17 +531,26 @@ async function resolveTmdbId(item){
     if(!item)return null;
     if(item.type==='movie') item.type='movies';
     if(item.type==='tv') item.type='series';
-    if(item.tmdbId&&/^\d+$/.test(String(item.tmdbId).trim()))return String(item.tmdbId).trim();
+    if(item.tmdbId&&/^\d+$/.test(String(item.tmdbId).trim())){
+        return String(item.tmdbId).trim();
+    }
+    // nome do conteúdo da rede Nostr / catálogo
+    const searchName=String(item.name||currentDetailTitle||'').trim();
+    if(!searchName)return null;
+
     const isMovie=item.type==='movies';
     const primaryType=isMovie?'movie':'tv';
     const secondaryType=isMovie?'tv':'movie';
-    const queries=buildTitleCandidates(item.name||'');
+    const queries=buildTitleCandidates(searchName);
     const langs=[tmdbLangForMode(activePlaybackAudioMode),'pt-BR','en-US'];
 
     for(const q of queries){
         for(const lang of langs){
             const id1=await searchTmdbByType(primaryType,q,lang);
-            if(id1)return id1;
+            if(id1){
+                item.tmdbId=id1;
+                return id1;
+            }
         }
     }
     for(const q of queries){
@@ -549,6 +558,7 @@ async function resolveTmdbId(item){
             const id2=await searchTmdbByType(secondaryType,q,lang);
             if(id2){
                 item.type=secondaryType==='movie'?'movies':'series';
+                item.tmdbId=id2;
                 return id2;
             }
         }
