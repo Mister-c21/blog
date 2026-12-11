@@ -398,66 +398,100 @@ function mapTmdbItemToEntry(raw,forcedType,forcedProviderKey){
     };
 }
 
+function interleaveMixedItems(moviesList,seriesList){
+    const mixed=[];
+    const maxLen=Math.max(moviesList.length,seriesList.length);
+    for(let i=0;i<maxLen;i++){
+        if(i<moviesList.length)mixed.push(moviesList[i]);
+        if(i<seriesList.length)mixed.push(seriesList[i]);
+    }
+    return mixed;
+}
+
 async function fetchTmdbProviderCatalog(providerKey){
     const prov=providerData[providerKey];
     if(!prov)return;
     try{
         if(providerKey==='filme'){
-            const [m1,m2]=await Promise.all([
+            const [m1,m2,tAll]=await Promise.all([
                 tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1}),
-                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:2})
+                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:2}),
+                tmdbFetch('/trending/all/week',{include_adult:'false',page:1})
             ]);
-            const list=[...(m1.results||[]),...(m2.results||[])];
+            const trendingMixed=(tAll.results||[]).filter(r=>r&&(r.media_type==='movie'||r.media_type==='tv'));
+            const list=[...(m1.results||[]),...(m2.results||[]),...trendingMixed];
             const seen=new Set();
             prov.movies=[];
             prov.series=[];
             list.forEach(r=>{
-                if(!r||seen.has(r.id))return;seen.add(r.id);
+                if(!r||seen.has(`${r.media_type||''}-${r.id}`))return;
+                seen.add(`${r.media_type||''}-${r.id}`);
+                const isTvItem=r.media_type==='tv';
+                const entry=mapTmdbItemToEntry(r,isTvItem?'series':'movies',providerKey);
+                storeFullEntry(entry);
+                if(isTvItem)prov.series.push(lightCatalogEntry(entry));
+                else prov.movies.push(lightCatalogEntry(entry));
+            });
+        }else if(providerKey==='anime'){
+            const [a1,a2,mAnim]=await Promise.all([
+                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:1}),
+                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:2}),
+                tmdbFetch('/discover/movie',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:1})
+            ]);
+            const seen=new Set();
+            prov.series=[];
+            prov.movies=[];
+            (mAnim.results||[]).forEach(r=>{
+                if(!r||seen.has(`m-${r.id}`))return;seen.add(`m-${r.id}`);
                 const entry=mapTmdbItemToEntry(r,'movies',providerKey);
                 storeFullEntry(entry);
                 prov.movies.push(lightCatalogEntry(entry));
             });
-        }else if(providerKey==='anime'){
-            const [a1,a2]=await Promise.all([
-                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:1}),
-                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:2})
-            ]);
-            const list=[...(a1.results||[]),...(a2.results||[])];
-            const seen=new Set();
-            prov.series=[];
-            prov.movies=[];
-            list.forEach(r=>{
-                if(!r||seen.has(r.id))return;seen.add(r.id);
+            [...(a1.results||[]),...(a2.results||[])].forEach(r=>{
+                if(!r||seen.has(`t-${r.id}`))return;seen.add(`t-${r.id}`);
                 const entry=mapTmdbItemToEntry(r,'series',providerKey);
                 storeFullEntry(entry);
                 prov.series.push(lightCatalogEntry(entry));
             });
         }else if(providerKey==='dorama'){
-            const [d1,d2]=await Promise.all([
+            const [d1,d2,mKor]=await Promise.all([
                 tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:1}),
-                tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:2})
+                tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:2}),
+                tmdbFetch('/discover/movie',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:1})
             ]);
-            const list=[...(d1.results||[]),...(d2.results||[])];
             const seen=new Set();
             prov.series=[];
             prov.movies=[];
-            list.forEach(r=>{
-                if(!r||seen.has(r.id))return;seen.add(r.id);
+            (mKor.results||[]).forEach(r=>{
+                if(!r||seen.has(`m-${r.id}`))return;seen.add(`m-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'movies',providerKey);
+                storeFullEntry(entry);
+                prov.movies.push(lightCatalogEntry(entry));
+            });
+            [...(d1.results||[]),...(d2.results||[])].forEach(r=>{
+                if(!r||seen.has(`t-${r.id}`))return;seen.add(`t-${r.id}`);
                 const entry=mapTmdbItemToEntry(r,'series',providerKey);
                 storeFullEntry(entry);
                 prov.series.push(lightCatalogEntry(entry));
             });
         }else{
-            const [s1,s2]=await Promise.all([
+            const [s1,s2,m1,tAll]=await Promise.all([
                 tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:1}),
-                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:2})
+                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:2}),
+                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1}),
+                tmdbFetch('/trending/all/week',{include_adult:'false',page:1})
             ]);
-            const list=[...(s1.results||[]),...(s2.results||[])];
             const seen=new Set();
             prov.series=[];
             prov.movies=[];
-            list.forEach(r=>{
-                if(!r||seen.has(r.id))return;seen.add(r.id);
+            [...(m1.results||[]),...(tAll.results||[]).filter(x=>x&&x.media_type==='movie')].forEach(r=>{
+                if(!r||seen.has(`m-${r.id}`))return;seen.add(`m-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'movies',providerKey);
+                storeFullEntry(entry);
+                prov.movies.push(lightCatalogEntry(entry));
+            });
+            [...(s1.results||[]),...(s2.results||[]),...(tAll.results||[]).filter(x=>x&&x.media_type==='tv')].forEach(r=>{
+                if(!r||seen.has(`t-${r.id}`))return;seen.add(`t-${r.id}`);
                 const entry=mapTmdbItemToEntry(r,'series',providerKey);
                 storeFullEntry(entry);
                 prov.series.push(lightCatalogEntry(entry));
@@ -757,10 +791,10 @@ function renderSkeletonGrid(count=10){const g=document.getElementById('contentGr
 function collectBannerSlidesFromCatalog(){
     const items=[];
     const cur=providerData[currentProvider];
-    const pool=[...(cur?.series||[]),...(cur?.movies||[])];
+    const pool=interleaveMixedItems(cur?.movies||[],cur?.series||[]);
     Object.keys(providerData).forEach(k=>{
         if(k===currentProvider)return;
-        pool.push(...(providerData[k].series||[]).slice(0,2),...(providerData[k].movies||[]).slice(0,2));
+        pool.push(...interleaveMixedItems((providerData[k].movies||[]).slice(0,2),(providerData[k].series||[]).slice(0,2)));
     });
     pool.forEach(it=>{
         const full=getFullEntry(it)||it;
@@ -796,8 +830,8 @@ function collectSuggestions(current){
     const list=[];const seen=new Set([current?.name||currentDetailTitle]);
     const push=(it)=>{if(!it||!it.name||seen.has(it.name))return;seen.add(it.name);list.push(it)};
     const prov=current?.provider||currentProvider;
-    if(isAvailableProvider(prov)){(providerData[prov]?.series||[]).forEach(push);(providerData[prov]?.movies||[]).forEach(push)}
-    Object.keys(providerData).forEach(k=>{if(k===prov)return;(providerData[k].series||[]).forEach(push);(providerData[k].movies||[]).forEach(push)});
+    if(isAvailableProvider(prov)){interleaveMixedItems(providerData[prov]?.movies||[],providerData[prov]?.series||[]).forEach(push)}
+    Object.keys(providerData).forEach(k=>{if(k===prov)return;interleaveMixedItems(providerData[k].movies||[],providerData[k].series||[]).forEach(push)});
     return list.slice(0,24);
 }
 function renderSuggestions(){
@@ -1053,14 +1087,15 @@ function getFilteredCatalogItems(){
     if(searchQuery.trim()){
         const q=searchQuery.toLowerCase();
         const data=providerData[currentProvider]||providerData.anime;
-        const local=[...(data.series||[]),...(data.movies||[])].filter(i=>i.name.toLowerCase().includes(q));
+        const mixedLocal=interleaveMixedItems(data.movies||[],data.series||[]);
+        const local=mixedLocal.filter(i=>i.name.toLowerCase().includes(q));
         const seen=new Set(local.map(x=>x._dTag||x.name));
         const merged=[...local];
         tmdbSearchResults.forEach(r=>{const k=r._dTag||r.name;if(!seen.has(k)){seen.add(k);merged.push(r)}});
         return merged;
     }
     const data=providerData[currentProvider]||providerData.anime;
-    return [...(data.series||[]),...(data.movies||[])];
+    return interleaveMixedItems(data.movies||[],data.series||[]);
 }
 
 function performTmdbOrExternalSearch(){
