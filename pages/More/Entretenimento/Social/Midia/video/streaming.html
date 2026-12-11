@@ -307,10 +307,12 @@
 </div>
 
 <script>
-const TMDB_READ_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJkZWQwMDIzZmIxYmVmNDIwMTFmZWJhZGEwZjA5ZTc2MCIsIm5iZiI6MTc5Njg5ODY1My4yMTgsInN1YiI6IjZiMWE3ZjVkMGI2YmYyMzg1ODM1NzM4NyIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.rLdvsdcrNhk1pQj7DsXkrgT3_ZFlfRreZeLXWV6gzoQ';
+const DEFAULT_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJkZWQwMDIzZmIxYmVmNDIwMTFmZWJhZGEwZjA5ZTc2MCIsIm5iZiI6MTc5Njg5ODY1My4yMTgsInN1YiI6IjZiMWE3ZjVkMGI2YmYyMzg1ODM1NzM4NyIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.rLdvsdcrNhk1pQj7DsXkrgT3_ZFlfRreZeLXWV6gzoQ';
+const TMDB_READ_TOKEN = DEFAULT_TOKEN;
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
 const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
+const TMDB_LANGUAGE = 'pt-BR';
 const EMBED_BASE = 'https://vidsrc-embed.ru/embed';
 
 const SRC_FALLBACK_SLIDES=[
@@ -346,24 +348,55 @@ const providerData={
 };
 function isAvailableProvider(key){return !!(key&&providerData[key])}
 
+function getTmdbToken(){
+    try{
+        const saved=(localStorage.getItem('tmdb_token')||'').trim();
+        if(saved)return saved;
+    }catch(_){}
+    return String(TMDB_READ_TOKEN||DEFAULT_TOKEN||'').trim();
+}
+
+function getAuthConfig(){
+    const token=getTmdbToken();
+    if(!token){
+        throw new Error('Informe seu Bearer Token ou API Key do TMDB.');
+    }
+    const looksLikeBearer=token.includes('.')||token.length>60;
+    return{
+        headers:looksLikeBearer
+            ?{Authorization:`Bearer ${token}`,accept:'application/json'}
+            :{accept:'application/json'},
+        apiKeyParam:looksLikeBearer?'':`&api_key=${encodeURIComponent(token)}`
+    };
+}
+
+function buildTmdbQueryString(params={}){
+    const parts=[];
+    Object.entries(params).forEach(([k,v])=>{
+        if(v!==undefined&&v!==null&&v!==''){
+            parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+        }
+    });
+    return parts.join('&');
+}
+
 async function tmdbFetch(endpoint,params={}){
-    const token=String(TMDB_READ_TOKEN||'').trim();
-    const url=new URL(`${TMDB_BASE}${endpoint}`);
-    url.searchParams.set('language','pt-BR');
-    Object.entries(params).forEach(([k,v])=>{if(v!==undefined&&v!==null&&v!=='')url.searchParams.set(k,String(v))});
+    const {headers,apiKeyParam}=getAuthConfig();
+    const extraQuery=typeof params==='string'
+        ?(params.startsWith('&')?params:(params?`&${params}`:''))
+        :(()=>{
+            const qs=buildTmdbQueryString(params);
+            return qs?`&${qs}`:'';
+        })();
+    const separator=endpoint.includes('?')?'&':'?';
+    const url=`${TMDB_BASE}${endpoint}${separator}language=${encodeURIComponent(TMDB_LANGUAGE)}${extraQuery}${apiKeyParam}`;
 
-    const headers={'accept':'application/json'};
-    if(token){
-        headers['Authorization']=`Bearer ${token}`;
+    const response=await fetch(url,{method:'GET',headers});
+    if(!response.ok){
+        const errData=await response.json().catch(()=>({}));
+        throw new Error(errData.status_message||errData.message||`Erro HTTP ${response.status}`);
     }
-
-    const res=await fetch(url.toString(),{method:'GET',headers});
-    const data=await res.json().catch(()=>({}));
-    if(!res.ok){
-        const msg=data.status_message||data.message||`TMDB HTTP ${res.status}`;
-        throw new Error(msg);
-    }
-    return data;
+    return response.json();
 }
 
 function mapTmdbItemToEntry(raw,forcedType,forcedProviderKey){
