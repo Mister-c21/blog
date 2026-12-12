@@ -1436,5 +1436,123 @@ window.syncUserMetaToNetwork=syncUserMetaToNetwork;
 bootPartnerSlots();
 (async()=>{const meta=await loadUserMetaFromNetwork();if(meta&&window.applyUserMeta)window.applyUserMeta(meta)})();
 </script>
+
+<script>
+(function lpAdblockGuard(){
+    if(window.__lpAdblockGuardInitialized)return;
+    window.__lpAdblockGuardInitialized=true;
+
+    const AD_HOST_PATTERNS=/doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.|googletagmanager\.com|googletagservices\.com|taboola\.com|outbrain\.com|revcontent\.com|propellerads\.com|popads\.net|exoclick\.com|juicyads\.com|adsterra\.com|hilltopads\.net/i;
+    const AD_ATTR_OR_CLASS_PATTERNS=/\b(ad-banner|ad_slot|adsense|ad-container|sponsored-ad|popup-ad)\b/i;
+    const ALLOWED_OPEN_HOSTS=/^(www\.)?(google\.com|duckduckgo\.com|bing\.com|youtube\.com|startpage\.com|search\.brave\.com|themoviedb\.org|netflix\.com|primevideo\.com|disneyplus\.com|crunchyroll\.com|play\.max\.com|globoplay\.globo\.com|tv\.apple\.com)$/i;
+
+    function isAdUrl(rawUrl){
+        if(!rawUrl)return false;
+        try{
+            const parsed=new URL(String(rawUrl),window.location.href);
+            return AD_HOST_PATTERNS.test(parsed.hostname)||AD_HOST_PATTERNS.test(parsed.href);
+        }catch(_){
+            return AD_HOST_PATTERNS.test(String(rawUrl));
+        }
+    }
+
+    function isAllowedNavigation(rawUrl){
+        if(!rawUrl)return false;
+        try{
+            const parsed=new URL(String(rawUrl),window.location.href);
+            if(parsed.origin===window.location.origin)return true;
+            return ALLOWED_OPEN_HOSTS.test(parsed.hostname);
+        }catch(_){
+            return false;
+        }
+    }
+
+    // Bloqueia pop-ups ou redirecionamentos não solicitados via window.open
+    const nativeOpen=window.open.bind(window);
+    let userInitiatedAllowUntil=0;
+    document.addEventListener('pointerdown',()=>{
+        userInitiatedAllowUntil=Date.now()+1200;
+    },true);
+
+    window.open=function(url,target,features){
+        if(isAdUrl(url))return null;
+        const hasGesture=Date.now()<=userInitiatedAllowUntil;
+        if(!hasGesture&&!isAllowedNavigation(url))return null;
+        return nativeOpen(url,target,features);
+    };
+
+    // Remove elementos/scripts de anúncios externos injetados dinamicamente sem tocar nos slots parceiros Nostr
+    const domObserver=new MutationObserver(mutations=>{
+        for(const m of mutations){
+            for(const node of m.addedNodes){
+                if(!(node instanceof Element))continue;
+                if(node.closest('[data-lp-slot]'))continue;
+                if(node.tagName==='SCRIPT'){
+                    const src=node.getAttribute('src')||'';
+                    if(isAdUrl(src)){node.remove();continue}
+                }
+                if(node.tagName==='IFRAME'){
+                    const src=node.getAttribute('src')||'';
+                    if(isAdUrl(src)){node.remove();continue}
+                }
+                const cls=`${node.id||''} ${node.className||''}`;
+                if(!node.classList.contains('lp-slot')&&AD_ATTR_OR_CLASS_PATTERNS.test(cls)&&!node.closest('#detailModal')){
+                    node.remove();
+                }
+            }
+        }
+    });
+    domObserver.observe(document.documentElement,{childList:true,subtree:true});
+
+    // Detecta bloqueador externo (ex.: uBlock Origin / Brave Shields) ao abrir a página
+    function detectExternalAdblocker(){
+        return new Promise(resolve=>{
+            const bait=document.createElement('div');
+            bait.className='adsbox ad-placement doubleclick ad-banner';
+            bait.style.cssText='position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;pointer-events:none;';
+            document.body.appendChild(bait);
+
+            const cleanupAndFinish=(blocked)=>{
+                bait.remove();
+                resolve(Boolean(blocked));
+            };
+
+            requestAnimationFrame(()=>{
+                const style=getComputedStyle(bait);
+                const hiddenByFilter=bait.offsetParent===null||bait.offsetHeight===0||style.display==='none'||style.visibility==='hidden';
+                if(hiddenByFilter)return cleanupAndFinish(true);
+
+                fetch('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',{mode:'no-cors',cache:'no-store'})
+                    .then(()=>cleanupAndFinish(false))
+                    .catch(()=>cleanupAndFinish(true));
+            });
+        });
+    }
+
+    function renderAdblockPromptBanner(isActive){
+        if(document.getElementById('lpAdblockGuardBar'))return;
+        const bar=document.createElement('div');
+        bar.id='lpAdblockGuardBar';
+        bar.style.cssText='position:fixed;bottom:14px;right:14px;z-index:60;max-width:360px;background:#111827;color:#f9fafb;border:1px solid rgba(124,58,237,.45);border-radius:14px;padding:12px 14px;box-shadow:0 12px 30px rgba(0,0,0,.25);font-size:12px;line-height:1.4;';
+        if(isActive){
+            bar.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;"><strong style="color:#c4b5fd;"><i class="fa-solid fa-shield-halved"></i> Proteção de anúncios ativa</strong><button type="button" id="lpCloseGuardBar" style="background:none;border:0;color:#9ca3af;cursor:pointer;font-size:13px;"><i class="fa-solid fa-xmark"></i></button></div><div style="color:#d1d5db;">Bloqueador detectado no navegador e guarda anti-popup ativo nesta página.</div>`;
+        }else{
+            bar.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;"><strong style="color:#fbbf24;"><i class="fa-solid fa-shield"></i> Ativar bloqueador no navegador</strong><button type="button" id="lpCloseGuardBar" style="background:none;border:0;color:#9ca3af;cursor:pointer;font-size:13px;"><i class="fa-solid fa-xmark"></i></button></div><div style="color:#d1d5db;margin-bottom:8px;">Navegadores não permitem ativar extensões automaticamente por código. Ative o escudo do navegador ou instale o <strong>uBlock Origin</strong> para bloquear pop-ups externos:</div><div style="display:flex;gap:8px;flex-wrap:wrap;"><a href="https://ublockorigin.com/" target="_blank" rel="noopener noreferrer" style="background:#7c3aed;color:#fff;text-decoration:none;padding:6px 10px;border-radius:8px;font-weight:700;font-size:11px;">Ver uBlock Origin</a><button type="button" id="lpRetryAdblockCheck" style="background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:8px;font-weight:600;font-size:11px;cursor:pointer;">Verificar de novo</button></div>`;
+        }
+        document.body.appendChild(bar);
+        bar.querySelector('#lpCloseGuardBar')?.addEventListener('click',()=>bar.remove());
+        bar.querySelector('#lpRetryAdblockCheck')?.addEventListener('click',async()=>{
+            bar.remove();
+            const recheck=await detectExternalAdblocker();
+            renderAdblockPromptBanner(recheck);
+        });
+    }
+
+    window.addEventListener('DOMContentLoaded',async()=>{
+        const hasAdblocker=await detectExternalAdblocker();
+        renderAdblockPromptBanner(hasAdblocker);
+    },{once:true});
+})();
+</script>
 </body>
 </html>
