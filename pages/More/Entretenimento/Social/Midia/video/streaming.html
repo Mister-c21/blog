@@ -237,7 +237,7 @@
 <div id="detailModal" class="hidden" onclick="closeModalOnBackdrop(event,'detailModal')">
     <div id="detailShell" onclick="event.stopPropagation()">
         <div id="playerStage">
-            <iframe id="embedPlayerFrame" allowfullscreen allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="origin"></iframe>
+            <iframe id="embedPlayerFrame" allowfullscreen allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="no-referrer-when-downgrade"></iframe>
             <div id="mediaLoadingOverlay" class="hidden absolute inset-0 bg-black/70 z-20 flex flex-col items-center justify-center gap-2 pointer-events-none">
                 <i class="fa-solid fa-spinner fa-spin text-secondary text-2xl"></i>
                 <span class="text-xs text-gray-300" id="mediaLoadingText">Carregando TMDB...</span>
@@ -252,8 +252,8 @@
         <div id="detailPanel" class="p-4 sm:p-6 space-y-5 no-scrollbar">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex justify-between flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-xs text-gray-300">
-                    <span id="detailPlatformLabel">Catálogo TMDB · Embed Player</span>
-                    <span class="text-secondary"><i class="fa-solid fa-film"></i> TMDB</span>
+                    <span id="detailPlatformLabel">Catálogo TMDB · EmbedMovies</span>
+                    <span class="text-secondary"><i class="fa-solid fa-film"></i> EmbedMovies</span>
                 </div>
             </div>
             <p id="detailOverviewText" class="text-xs text-gray-400 leading-relaxed hidden"></p>
@@ -313,7 +313,7 @@ const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
 const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
 const TMDB_LANGUAGE = 'pt-BR';
-const EMBED_BASE = 'https://vidsrc-embed.ru/embed';
+const EMBED_BASE = 'https://myembed.biz';
 
 const SRC_FALLBACK_SLIDES=[
     {img:'./Src/crunchyroll.png',title:'Anime',desc:'Animes em destaque no LorePlay'},
@@ -594,14 +594,17 @@ function parseTmdbIdFromDTag(dTag){
     return m?Number(m[1]):null;
 }
 
-function buildEmbedPlayerUrl(tmdbId,isMovie,season,episode,audioMode){
-    const lang=audioMode==='legendado'?'en':'pt';
+// Especificacao EmbedMovies.org:
+// Filme: https://myembed.biz/filme/{id}
+// Serie: https://myembed.biz/serie/{id}/{season}/{episode}
+function buildEmbedPlayerUrl(tmdbId,isMovie,season,episode){
+    const base=String(EMBED_BASE||'https://myembed.biz').replace(/\/+$/,'');
     if(isMovie){
-        return `${EMBED_BASE}/movie/${tmdbId}?ds_lang=${lang}&autoplay=1`;
+        return `${base}/filme/${encodeURIComponent(String(tmdbId))}`;
     }
-    const s=season||1;
-    const e=episode||1;
-    return `${EMBED_BASE}/tv/${tmdbId}/${s}/${e}?ds_lang=${lang}&autoplay=1`;
+    const s=Number(season)||1;
+    const e=Number(episode)||1;
+    return `${base}/serie/${encodeURIComponent(String(tmdbId))}/${encodeURIComponent(String(s))}/${encodeURIComponent(String(e))}`;
 }
 
 function loadEmbedIntoPlayer(tmdbId,isMovie,season,episode,audioMode){
