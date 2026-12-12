@@ -243,7 +243,7 @@
                 <span class="text-xs text-gray-300" id="mediaLoadingText">Carregando TMDB...</span>
             </div>
             <button type="button" onclick="closeModal('detailModal')" class="absolute top-4 right-4 w-10 h-10 rounded-full bg-black/50 z-30 text-white border border-white/10"><i class="fa-solid fa-xmark text-xl"></i></button>
-            <div class="absolute top-4 left-4 z-10 text-xs pointer-events-none"><span class="bg-black/40 px-3 py-1.5 rounded-full border border-white/10" id="audioBadge">[Dublado]</span></div>
+            <div class="absolute top-4 left-4 z-10 text-xs pointer-events-none"><span class="bg-black/40 px-3 py-1.5 rounded-full border border-white/10" id="audioBadge">[Trailer]</span></div>
             <div class="absolute bottom-4 left-4 z-10 max-w-[70%] pointer-events-none"><h2 id="detailModalTitle" class="text-lg sm:text-2xl lg:text-3xl font-black text-white drop-shadow-lg">Título</h2></div>
             <button type="button" id="fullscreenBtn" onclick="togglePlayerFullscreen()" class="fs-btn" title="Tela cheia"><i class="fa-solid fa-expand" id="fullscreenIcon"></i></button>
             <button type="button" class="ep-nav prev" id="episodePrevBtn" onclick="episodePrev()" aria-label="Episódio anterior"><i class="fa-solid fa-angles-left"></i><span>Ep</span></button>
@@ -255,6 +255,21 @@
                     <span id="detailPlatformLabel">Catálogo TMDB · EmbedMovies</span>
                     <span class="text-secondary"><i class="fa-solid fa-film"></i> EmbedMovies</span>
                 </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+                <button type="button" id="watchPlayerBtn" onclick="startMainPlayerFromTrailer()" class="bg-secondary hover:opacity-95 text-white font-bold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center gap-2 transition cursor-pointer">
+                    <i class="fa-solid fa-play"></i><span id="watchPlayerBtnText">Assistir</span>
+                </button>
+                <button type="button" id="watchFullBtn" onclick="toggleStreamingPlatformsSelector()" class="bg-white/10 hover:bg-white/15 text-white font-bold py-2.5 px-4 rounded-xl text-xs border border-white/15 flex items-center justify-center gap-2 transition cursor-pointer">
+                    <i class="fa-solid fa-up-right-from-square"></i><span>Assistir completo</span>
+                </button>
+            </div>
+            <div id="streamingPlatformsPanel" class="hidden bg-white/5 border border-white/10 rounded-xl p-3 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-bold uppercase text-gray-300">Buscar em plataformas de streaming</span>
+                    <button type="button" onclick="toggleStreamingPlatformsSelector(false)" class="text-gray-400 hover:text-white text-xs"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <div class="grid grid-cols-2 gap-2" id="streamingPlatformsList"></div>
             </div>
             <p id="detailOverviewText" class="text-xs text-gray-400 leading-relaxed hidden"></p>
             <div class="grid grid-cols-4 gap-2 max-w-lg mx-auto text-center">
@@ -315,6 +330,16 @@ const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
 const TMDB_LANGUAGE = 'pt-BR';
 const EMBED_BASE = 'https://myembed.biz';
 
+const STREAMING_PLATFORMS = [
+    { name: 'Netflix', url: q => `https://www.netflix.com/search?q=${encodeURIComponent(q)}` },
+    { name: 'Prime Video', url: q => `https://www.primevideo.com/search/ref=atv_nb_sr?phrase=${encodeURIComponent(q)}` },
+    { name: 'Disney+', url: q => `https://www.disneyplus.com/search?q=${encodeURIComponent(q)}` },
+    { name: 'Crunchyroll', url: q => `https://www.crunchyroll.com/pt-br/search?q=${encodeURIComponent(q)}` },
+    { name: 'Max', url: q => `https://play.max.com/search?q=${encodeURIComponent(q)}` },
+    { name: 'Globoplay', url: q => `https://globoplay.globo.com/busca/?q=${encodeURIComponent(q)}` },
+    { name: 'Apple TV+', url: q => `https://tv.apple.com/search?term=${encodeURIComponent(q)}` }
+];
+
 const SRC_FALLBACK_SLIDES=[
     {img:'./Src/crunchyroll.png',title:'Anime',desc:'Animes em destaque no LorePlay'},
     {img:'./Src/netflix.png',title:'Dorama',desc:'Doramas em destaque no LorePlay'},
@@ -328,6 +353,7 @@ function getMyUsername(){if(currentUserData.nickname)return currentUserData.nick
 function loadSessionAvatar(){const el=document.getElementById('userAvatarHeader');if(!el)return;if(currentUserData.avatarUrl){el.innerHTML=`<img src="${String(currentUserData.avatarUrl).replace(/"/g,'&quot;')}" class="w-full h-full object-cover" alt="">`;el.title=getMyUsername()}else if(isUserLoggedIn())el.title=getMyUsername()}
 
 let currentDetailTitle='',currentDetailImg='',currentItemFullData=null,activePlaybackAudioMode='dublado',activeSeason=1,activeEpisodeKey=null;
+let isShowingTrailer=true,currentTrailerUrl='';
 let savedTitles=[],historyTitles=[];
 let progressMap={};
 let currentSeasonsData={};
@@ -554,6 +580,10 @@ async function fetchTmdbProviderCatalog(providerKey){
     }
 }
 
+function getQuarterCount(total){
+    return Math.max(1,Math.ceil(Number(total||0)/4));
+}
+
 async function fetchTmdbFullDetails(item){
     const isMovie=item.type==='movies';
     const tmdbId=item.tmdbId||parseTmdbIdFromDTag(item._dTag);
@@ -576,16 +606,18 @@ async function fetchTmdbFullDetails(item){
 
     if(!isMovie&&Array.isArray(details.seasons)){
         const validSeasons=details.seasons.filter(s=>s.season_number>0&&s.episode_count>0);
-        enriched.seasonsMeta=validSeasons;
+        const quarterSeasons=validSeasons.slice(0,getQuarterCount(validSeasons.length));
+        enriched.seasonsMeta=quarterSeasons;
         enriched.seasons={};
-        validSeasons.forEach(s=>{
+        quarterSeasons.forEach(s=>{
+            const limitedEpCount=getQuarterCount(s.episode_count);
             enriched.seasons[s.season_number]={
                 season_number:s.season_number,
                 name:s.name||`Temporada ${s.season_number}`,
-                episode_count:s.episode_count,
+                episode_count:limitedEpCount,
                 episodes:{}
             };
-            for(let ep=1;ep<=s.episode_count;ep++){
+            for(let ep=1;ep<=limitedEpCount;ep++){
                 enriched.seasons[s.season_number].episodes[ep]={episode_number:ep,name:`Episódio ${ep}`};
             }
         });
@@ -597,8 +629,10 @@ async function fetchTmdbFullDetails(item){
 async function fetchTmdbSeasonEpisodes(tmdbId,seasonNumber){
     try{
         const data=await tmdbFetch(`/tv/${tmdbId}/season/${seasonNumber}`);
+        const allEps=(data.episodes||[]).filter(ep=>Number(ep.episode_number)>0);
+        const allowedCount=getQuarterCount(allEps.length);
         const map={};
-        (data.episodes||[]).forEach(ep=>{
+        allEps.slice(0,allowedCount).forEach(ep=>{
             map[ep.episode_number]={
                 episode_number:ep.episode_number,
                 name:ep.name||`Episódio ${ep.episode_number}`,
@@ -607,6 +641,76 @@ async function fetchTmdbSeasonEpisodes(tmdbId,seasonNumber){
         });
         return map;
     }catch(_){return null}
+}
+
+async function resolveTrailerEmbedUrl(tmdbId,isMovie,title){
+    if(tmdbId){
+        try{
+            const endpoint=isMovie?`/movie/${tmdbId}/videos`:`/tv/${tmdbId}/videos`;
+            const data=await tmdbFetch(endpoint);
+            const vids=Array.isArray(data?.results)?data.results.filter(v=>String(v.site||'').toLowerCase()==='youtube'&&v.key):[];
+            const pick=
+                vids.find(v=>String(v.type||'').toLowerCase()==='trailer'&&v.official)||
+                vids.find(v=>String(v.type||'').toLowerCase()==='trailer')||
+                vids.find(v=>String(v.type||'').toLowerCase()==='teaser')||
+                vids[0];
+            if(pick&&pick.key){
+                return `https://www.youtube.com/embed/${encodeURIComponent(pick.key)}?autoplay=1&rel=0`;
+            }
+        }catch(_){}
+    }
+    const q=encodeURIComponent(`${title||''} trailer oficial`);
+    return `https://www.youtube.com/embed?listType=search&list=${q}`;
+}
+
+function loadTrailerIntoPlayer(url){
+    const iframe=document.getElementById('embedPlayerFrame');
+    if(!iframe||!url)return;
+    isShowingTrailer=true;
+    currentTrailerUrl=url;
+    updateAudioBadge('trailer');
+    updateWatchButtonLabel();
+    if(iframe.src!==url)iframe.src=url;
+    updateEpisodeNavVisibility();
+}
+
+function startMainPlayerFromTrailer(){
+    const full=currentItemFullData;
+    if(!full)return;
+    const isMovie=full.type==='movies';
+    const tmdbId=full.tmdbId||parseTmdbIdFromDTag(full._dTag);
+    isShowingTrailer=false;
+    updateWatchButtonLabel();
+    updateAudioBadge(activePlaybackAudioMode);
+    if(tmdbId){
+        loadEmbedIntoPlayer(tmdbId,isMovie,activeSeason,activeEpisodeKey,activePlaybackAudioMode);
+    }
+    recordWatchingProgress(true);
+}
+
+function updateWatchButtonLabel(){
+    const txt=document.getElementById('watchPlayerBtnText');
+    if(txt)txt.textContent=isShowingTrailer?'Assistir':'Assistindo';
+}
+
+function toggleStreamingPlatformsSelector(forceState){
+    const panel=document.getElementById('streamingPlatformsPanel');
+    const listEl=document.getElementById('streamingPlatformsList');
+    if(!panel)return;
+    const nextOpen=typeof forceState==='boolean'?forceState:panel.classList.contains('hidden');
+    if(nextOpen&&listEl){
+        const queryTitle=(currentDetailTitle||currentItemFullData?.name||'').trim();
+        listEl.innerHTML=STREAMING_PLATFORMS.map(p=>{
+            const targetUrl=p.url(queryTitle);
+            return `<button type="button" onclick="openStreamingPlatform(${JSON.stringify(targetUrl)})" class="bg-white/10 hover:bg-secondary/80 text-white text-xs font-semibold py-2 px-3 rounded-lg border border-white/10 flex items-center justify-between gap-1 transition cursor-pointer"><span>${p.name}</span><i class="fa-solid fa-arrow-up-right-from-square text-[10px] opacity-80"></i></button>`;
+        }).join('');
+    }
+    panel.classList.toggle('hidden',!nextOpen);
+}
+
+function openStreamingPlatform(url){
+    if(!url)return;
+    window.open(url,'_blank','noopener,noreferrer');
 }
 
 function parseTmdbIdFromDTag(dTag){
@@ -631,12 +735,19 @@ function buildEmbedPlayerUrl(tmdbId,isMovie,season,episode){
 function loadEmbedIntoPlayer(tmdbId,isMovie,season,episode,audioMode){
     const iframe=document.getElementById('embedPlayerFrame');
     if(!iframe||!tmdbId)return;
+    isShowingTrailer=false;
+    updateWatchButtonLabel();
+    updateAudioBadge(audioMode||activePlaybackAudioMode);
     const url=buildEmbedPlayerUrl(tmdbId,isMovie,season,episode,audioMode);
     if(iframe.src!==url)iframe.src=url;
     updateEpisodeNavVisibility();
 }
 
 function clearPlayerPath(){
+    isShowingTrailer=true;
+    currentTrailerUrl='';
+    updateWatchButtonLabel();
+    toggleStreamingPlatformsSelector(false);
     const iframe=document.getElementById('embedPlayerFrame');
     if(iframe)iframe.removeAttribute('src');
 }
@@ -738,7 +849,7 @@ function updateEpisodeNavVisibility(){
     const prevBtn=document.getElementById('episodePrevBtn'),nextBtn=document.getElementById('episodeNextBtn');
     if(!prevBtn||!nextBtn)return;
     const isMovie=currentItemFullData?.type==='movies';
-    if(isMovie){prevBtn.classList.remove('visible');nextBtn.classList.remove('visible');return}
+    if(isMovie||isShowingTrailer){prevBtn.classList.remove('visible');nextBtn.classList.remove('visible');return}
     const seq=getEpisodeSequence(),idx=getCurrentEpisodeIndex();
     prevBtn.classList.toggle('visible',seq.length>1&&idx>0);
     nextBtn.classList.toggle('visible',seq.length>1&&idx>=0&&idx<seq.length-1);
@@ -939,7 +1050,7 @@ async function openDetailModal(title,img,desc,item=null){
 
     activePlaybackAudioMode='dublado';
     activeEpisodeKey=1;
-    const ls=document.getElementById('languageSelect');if(ls)ls.value='dublado';updateAudioBadge('dublado');
+    const ls=document.getElementById('languageSelect');if(ls)ls.value='dublado';
 
     currentSeasonsData=full.seasons||{};
     const progFromCard=(item&&item._progress)||null;
@@ -948,7 +1059,6 @@ async function openDetailModal(title,img,desc,item=null){
         if(prog.audioMode==='legendado'||prog.audioMode==='dublado'){
             if(ls)ls.value=prog.audioMode;
             activePlaybackAudioMode=prog.audioMode;
-            updateAudioBadge(prog.audioMode);
         }
         if(!isMovie&&prog.season!=null&&currentSeasonsData[prog.season]){
             activeSeason=Number(prog.season);
@@ -982,10 +1092,8 @@ async function openDetailModal(title,img,desc,item=null){
         }
     }
 
-    if(tmdbId){
-        loadEmbedIntoPlayer(tmdbId,isMovie,activeSeason,activeEpisodeKey,activePlaybackAudioMode);
-    }
-    await recordWatchingProgress(true);
+    const trailerUrl=await resolveTrailerEmbedUrl(tmdbId,isMovie,currentDetailTitle);
+    loadTrailerIntoPlayer(trailerUrl);
 }
 
 function renderSeasonsTabBar(){
@@ -1031,13 +1139,19 @@ async function changeSeason(s){
 }
 async function switchPlaybackAudioMode(v){
     activePlaybackAudioMode=v;
+    if(isShowingTrailer)return;
     updateAudioBadge(v);
     const isMovie=currentItemFullData?.type==='movies';
     const tmdbId=currentItemFullData?.tmdbId||parseTmdbIdFromDTag(currentItemFullData?._dTag);
     loadEmbedIntoPlayer(tmdbId,isMovie,activeSeason,activeEpisodeKey,activePlaybackAudioMode);
     await recordWatchingProgress(true);
 }
-function updateAudioBadge(v){const e=document.getElementById('audioBadge');if(e)e.textContent=v==='legendado'?'[Legendado]':'[Dublado]'}
+function updateAudioBadge(v){
+    const e=document.getElementById('audioBadge');
+    if(!e)return;
+    if(v==='trailer'){e.textContent='[Trailer]';return}
+    e.textContent=v==='legendado'?'[Legendado]':'[Dublado]';
+}
 
 function isTitleSaved(t){return savedTitles.some(i=>i.name===t)}
 async function toggleFavorite(){
