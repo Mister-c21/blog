@@ -138,6 +138,38 @@
             justify-content: center;
         }
 
+        .header-account-area {
+            position: absolute;
+            right: 20px;
+            display: flex;
+            align-items: center;
+        }
+
+        .nostr-avatar-header {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            border: 1px solid var(--vidro);
+            background: rgba(255, 255, 255, 0.06);
+            color: var(--ghost);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            box-sizing: border-box;
+        }
+
+        .nostr-avatar-header.logged-in {
+            border-color: var(--blueviolet-color);
+            box-shadow: 0 0 12px rgba(138, 43, 226, 0.35);
+        }
+
+        .nostr-avatar-header img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
         /* Modal de Pesquisa e Modal de Plataformas */
         #searchModal, #platformsModal {
             position: fixed;
@@ -409,6 +441,9 @@
         <header>
             <button onclick="window.location.href='../videos.html'" class="btn-nav"><i class="fas fa-arrow-left"></i></button>
             <h1>Lives</h1>
+            <div class="header-account-area">
+                <div id="userAvatarHeader" class="nostr-avatar-header"><i class="fa-solid fa-user"></i></div>
+            </div>
         </header>
 
         <main id="app"></main>
@@ -508,12 +543,40 @@
             }
         };
 
-        // --- PREFERÊNCIAS (MAIS ASSISTIDO / PREFERIDOS) ---
+        // --- SESSÃO NOSTR (AVATAR) & PREFERÊNCIAS (MAIS ASSISTIDO / PREFERIDOS) ---
+        let currentUserData = { pubkey: '', privateKeyHex: null, nickname: '', avatarUrl: '' };
         let userLivePrefs = {
             mostWatched: [],
             favorites: []
         };
         let activePlayerChannel = { nome: '', plataforma: '', img: '' };
+
+        function loadSessionFromNostr() {
+            try {
+                const s = localStorage.getItem('nostr_session');
+                if (!s) return;
+                const p = JSON.parse(s);
+                if (!p || !p.privateKeyHex || !p.pubkey) return;
+                currentUserData.privateKeyHex = String(p.privateKeyHex).toLowerCase().replace(/^0x/, '');
+                currentUserData.pubkey = String(p.pubkey).toLowerCase();
+                currentUserData.nickname = p.nickname || '';
+                currentUserData.avatarUrl = p.avatarUrl || '';
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        function isUserLoggedIn() {
+            return !!(currentUserData.privateKeyHex && currentUserData.pubkey);
+        }
+
+        function getMyUsername() {
+            if (currentUserData.nickname) {
+                return currentUserData.nickname.startsWith('@') ? currentUserData.nickname : '@' + currentUserData.nickname;
+            }
+            if (currentUserData.pubkey) return '@' + currentUserData.pubkey.slice(0, 10) + '…';
+            return '@você';
+        }
 
         function escapeAttr(val) {
             return String(val || '')
@@ -522,6 +585,19 @@
                 .replace(/'/g, '&#39;')
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;');
+        }
+
+        function loadSessionAvatar() {
+            const el = document.getElementById('userAvatarHeader');
+            if (!el) return;
+            if (currentUserData.avatarUrl) {
+                el.innerHTML = `<img src="${escapeAttr(currentUserData.avatarUrl)}" alt="Avatar">`;
+                el.title = getMyUsername();
+            } else {
+                el.innerHTML = `<i class="fa-solid fa-user"></i>`;
+                if (isUserLoggedIn()) el.title = getMyUsername();
+            }
+            el.classList.toggle('logged-in', isUserLoggedIn());
         }
 
         function findChannelImage(canal, plataforma) {
@@ -848,6 +924,8 @@
         });
 
         // Inicialização
+        loadSessionFromNostr();
+        loadSessionAvatar();
         renderizarConteudoPlataforma();
     </script>
 
@@ -961,6 +1039,28 @@
             if (!results.some(r => r.status === 'fulfilled')) {
                 throw new Error('Nenhum relay aceitou o evento');
             }
+        }
+
+        async function fetchProfileKind0(pubkey) {
+            if (!pubkey) return null;
+            try {
+                const events = await pool.querySync(RELAYS, { kinds: [0], authors: [pubkey], limit: 3 }) || [];
+                events.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+                for (const ev of events) {
+                    try {
+                        const prof = JSON.parse(ev.content || '{}');
+                        if (prof && (prof.name || prof.display_name || prof.picture)) {
+                            return {
+                                nickname: prof.display_name || prof.name || '',
+                                avatarUrl: prof.picture || ''
+                            };
+                        }
+                    } catch (_) {}
+                }
+            } catch (e) {
+                console.warn('Falha ao buscar perfil kind 0:', e);
+            }
+            return null;
         }
 
         async function syncLivePrefsToNetwork() {
@@ -1194,11 +1294,22 @@
             bootPartnerSlots();
         }
 
-        loadLivePrefsFromNetwork().then(prefs => {
+        (async () => {
+            const signer = getActiveSigner();
+            if (!signer) return;
+            const [prof, prefs] = await Promise.all([
+                fetchProfileKind0(signer.pubkey),
+                loadLivePrefsFromNetwork()
+            ]);
+            if (prof) {
+                if (prof.nickname && !currentUserData.nickname) currentUserData.nickname = prof.nickname;
+                if (prof.avatarUrl && !currentUserData.avatarUrl) currentUserData.avatarUrl = prof.avatarUrl;
+                if (typeof loadSessionAvatar === 'function') loadSessionAvatar();
+            }
             if (prefs && typeof window.applyUserLivePrefs === 'function') {
                 window.applyUserLivePrefs(prefs);
             }
-        });
+        })();
     </script>
 </body>
 </html>
