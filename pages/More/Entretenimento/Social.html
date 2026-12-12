@@ -560,6 +560,457 @@ import { bytesToHex, hexToBytes } from 'https://esm.sh/@noble/hashes@1.4.0/utils
 import * as nip04 from 'https://esm.sh/nostr-tools@2.10.4/nip04';
 import QRCode from 'https://esm.sh/qrcode@1.5.3';
 
+// ============================================================================
+// CAMADA COMPETITIVA DE CACHE DE POSTS + RESILIÊNCIA DE REDE NOSTR
+// ============================================================================
+const POST_CACHE_DB_NAME = 'LoreSocialPostCacheV1';
+const POST_CACHE_DB_VERSION = 1;
+const POST_CACHE_STORE_POSTS = 'posts';
+const POST_CACHE_STORE_META = 'meta';
+const POST_CACHE_TTL_MS = 1000 * 60 * 15; // 15 min para revalidação fresca
+const POST_CACHE_MAX_ITEMS = 600;
+const POST_CACHE_LS_KEY = 'loresocial_posts_cache_v1';
+const RELAY_HEALTH_LS_KEY = 'loresocial_relay_health_v1';
+const RELAY_BASE_TIMEOUT_MS = 3200;
+const RELAY_SLOW_THRESHOLD_MS = 1800;
+const RELAY_CIRCUIT_OPEN_MS = 45000;
+
+const postMemoryCache = new Map();
+const inflightQueryCoalescer = new Map();
+let postCacheDbPromise = null;
+let lastFeedSyncAt = 0;
+
+const relayHealthMap = new Map();
+try {
+  const savedHealth = JSON.parse(localStorage.getItem(RELAY_HEALTH_LS_KEY) || '{}');
+  Object.entries(savedHealth || {}).forEach(([url, st]) => {
+    if (url && st && typeof st === 'object') {
+      relayHealthMap.set(url, {
+        ewmaMs: typeof st.ewmaMs === 'number' ? st.ewmaMs : 900,
+        successes: Number(st.successes || 0),
+        failures: Number(st.failures || 0),
+        consecutiveFailures: Number(st.consecutiveFailures || 0),
+        circuitOpenUntil: Number(st.circuitOpenUntil || 0),
+        lastError: String(st.lastError || '')
+      });
+    }
+  });
+} catch {}
+
+function getRelayHealth(url) {
+  if (!relayHealthMap.has(url)) {
+    relayHealthMap.set(url, {
+      ewmaMs: 900,
+      successes: 0,
+      failures: 0,
+      consecutiveFailures: 0,
+      circuitOpenUntil: 0,
+      lastError: ''
+    });
+  }
+  return relayHealthMap.get(url);
+}
+
+function persistRelayHealth() {
+  try {
+    const obj = {};
+    relayHealthMap.forEach((v, k) => { obj[k] = v; });
+    localStorage.setItem(RELAY_HEALTH_LS_KEY, JSON.stringify(obj));
+  } catch {}
+}
+
+function recordRelaySuccess(url, latencyMs) {
+  const st = getRelayHealth(url);
+  const safeLat = Math.max(10, Number(latencyMs) || 100);
+  st.ewmaMs = st.successes + st.failures === 0 ? safeLat : Math.round(st.ewmaMs * 0.65 + safeLat * 0.35);
+  st.successes += 1;
+  st.consecutiveFailures = 0;
+  st.circuitOpenUntil = 0;
+  st.lastError = '';
+  persistRelayHealth();
+}
+
+function recordRelayFailure(url, latencyMs, err) {
+  const st = getRelayHealth(url);
+  const safeLat = Math.max(200, Number(latencyMs) || RELAY_BASE_TIMEOUT_MS);
+  st.ewmaMs = Math.round(st.ewmaMs * 0.6 + safeLat * 0.4 + 400);
+  st.failures += 1;
+  st.consecutiveFailures += 1;
+  st.lastError = err?.message || String(err || 'network_error');
+  const openDuration = Math.min(RELAY_CIRCUIT_OPEN_MS * Math.pow(1.5, Math.max(0, st.consecutiveFailures - 1)), 180000);
+  st.circuitOpenUntil = Date.now() + openDuration;
+  persistRelayHealth();
+}
+
+function getRankedRelays(baseRelays = RELAYS) {
+  const now = Date.now();
+  const list = Array.from(new Set(baseRelays || []));
+  const healthy = [];
+  const halfOpen = [];
+  for (const url of list) {
+    const st = getRelayHealth(url);
+    if (!st.circuitOpenUntil || st.circuitOpenUntil <= now) {
+      if (st.circuitOpenUntil > 0 && st.circuitOpenUntil <= now) {
+        st.circuitOpenUntil = 0;
+      }
+      healthy.push({ url, st });
+    } else {
+      halfOpen.push({ url, st });
+    }
+  }
+  healthy.sort((a, b) => {
+    const scoreA = a.st.ewmaMs + a.st.consecutiveFailures * 1200;
+    const scoreB = b.st.ewmaMs + b.st.consecutiveFailures * 1200;
+    return scoreA - scoreB;
+  });
+  // Se todos os circuitos estiverem abertos, sonda o de menor tempo restante
+  if (!healthy.length && halfOpen.length) {
+    halfOpen.sort((a, b) => a.st.circuitOpenUntil - b.st.circuitOpenUntil);
+    return [halfOpen[0].url, ...halfOpen.slice(1).map(x => x.url)];
+  }
+  halfOpen.sort((a, b) => a.st.circuitOpenUntil - b.st.circuitOpenUntil);
+  return [...healthy.map(x => x.url), ...halfOpen.map(x => x.url)];
+}
+
+function openPostCacheDb() {
+  if (postCacheDbPromise) return postCacheDbPromise;
+  postCacheDbPromise = new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') { resolve(null); return; }
+    try {
+      const req = indexedDB.open(POST_CACHE_DB_NAME, POST_CACHE_DB_VERSION);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(POST_CACHE_STORE_POSTS)) {
+          const store = db.createObjectStore(POST_CACHE_STORE_POSTS, { keyPath: 'id' });
+          store.createIndex('created_at', 'created_at', { unique: false });
+          store.createIndex('cachedAt', 'cachedAt', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(POST_CACHE_STORE_META)) {
+          db.createObjectStore(POST_CACHE_STORE_META, { keyPath: 'key' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return postCacheDbPromise;
+}
+
+function persistPostsToLocalStorageFallback(records) {
+  try {
+    const compact = records.slice(0, 120).map(r => ({
+      id: r.event.id,
+      pubkey: r.event.pubkey,
+      created_at: r.event.created_at,
+      kind: r.event.kind,
+      tags: r.event.tags,
+      content: r.event.content,
+      sig: r.event.sig,
+      cachedAt: r.cachedAt
+    }));
+    localStorage.setItem(POST_CACHE_LS_KEY, JSON.stringify(compact));
+  } catch {}
+}
+
+async function savePostsToCache(events, source = 'relay') {
+  if (!Array.isArray(events) || !events.length) return;
+  const now = Date.now();
+  const batch = [];
+  for (const ev of events) {
+    if (!ev || !ev.id) continue;
+    const existing = postMemoryCache.get(ev.id);
+    const record = {
+      id: ev.id,
+      event: existing && (existing.event?.created_at || 0) > (ev.created_at || 0) ? existing.event : ev,
+      created_at: Math.max(existing?.created_at || 0, ev.created_at || 0),
+      cachedAt: now,
+      source
+    };
+    postMemoryCache.set(ev.id, record);
+    batch.push(record);
+  }
+  const sortedAll = Array.from(postMemoryCache.values()).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  if (sortedAll.length > POST_CACHE_MAX_ITEMS) {
+    const evicted = sortedAll.slice(POST_CACHE_MAX_ITEMS);
+    evicted.forEach(item => postMemoryCache.delete(item.id));
+  }
+  persistPostsToLocalStorageFallback(sortedAll);
+
+  const db = await openPostCacheDb();
+  if (!db) return;
+  try {
+    await new Promise((resolve) => {
+      const tx = db.transaction([POST_CACHE_STORE_POSTS, POST_CACHE_STORE_META], 'readwrite');
+      const store = tx.objectStore(POST_CACHE_STORE_POSTS);
+      batch.forEach(rec => store.put(rec));
+      tx.objectStore(POST_CACHE_STORE_META).put({ key: 'lastSync', updatedAt: now });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {}
+}
+
+async function loadPostsFromCache() {
+  const merged = new Map();
+  let newestCachedAt = 0;
+
+  // 1) Fallback síncrono do localStorage
+  try {
+    const raw = JSON.parse(localStorage.getItem(POST_CACHE_LS_KEY) || '[]');
+    if (Array.isArray(raw)) {
+      raw.forEach(item => {
+        if (item?.id && item?.content !== undefined) {
+          const ev = {
+            id: item.id,
+            pubkey: item.pubkey,
+            created_at: item.created_at,
+            kind: item.kind ?? 1,
+            tags: item.tags || [],
+            content: item.content,
+            sig: item.sig || ''
+          };
+          const cAt = Number(item.cachedAt || 0);
+          if (cAt > newestCachedAt) newestCachedAt = cAt;
+          merged.set(ev.id, { ev, cachedAt: cAt });
+        }
+      });
+    }
+  } catch {}
+
+  // 2) IndexedDB
+  const db = await openPostCacheDb();
+  if (db) {
+    try {
+      await new Promise((resolve) => {
+        const tx = db.transaction([POST_CACHE_STORE_POSTS, POST_CACHE_STORE_META], 'readonly');
+        const req = tx.objectStore(POST_CACHE_STORE_POSTS).getAll();
+        const metaReq = tx.objectStore(POST_CACHE_STORE_META).get('lastSync');
+        req.onsuccess = () => {
+          (req.result || []).forEach(rec => {
+            if (rec?.event?.id) {
+              const cAt = Number(rec.cachedAt || 0);
+              if (cAt > newestCachedAt) newestCachedAt = cAt;
+              merged.set(rec.event.id, { ev: rec.event, cachedAt: cAt });
+              postMemoryCache.set(rec.event.id, rec);
+            }
+          });
+        };
+        metaReq.onsuccess = () => {
+          if (metaReq.result?.updatedAt) {
+            newestCachedAt = Math.max(newestCachedAt, Number(metaReq.result.updatedAt));
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {}
+  }
+
+  // 3) Memória em execução
+  postMemoryCache.forEach((rec, id) => {
+    if (rec?.event) {
+      const cAt = Number(rec.cachedAt || 0);
+      if (cAt > newestCachedAt) newestCachedAt = cAt;
+      merged.set(id, { ev: rec.event, cachedAt: cAt });
+    }
+  });
+
+  const events = Array.from(merged.values())
+    .map(x => x.ev)
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+
+  return {
+    events,
+    cachedAt: newestCachedAt,
+    isFresh: newestCachedAt > 0 && (Date.now() - newestCachedAt) < POST_CACHE_TTL_MS
+  };
+}
+
+async function removePostFromCache(eventId) {
+  if (!eventId) return;
+  postMemoryCache.delete(eventId);
+  try {
+    const raw = JSON.parse(localStorage.getItem(POST_CACHE_LS_KEY) || '[]');
+    if (Array.isArray(raw)) {
+      localStorage.setItem(POST_CACHE_LS_KEY, JSON.stringify(raw.filter(x => x.id !== eventId)));
+    }
+  } catch {}
+  const db = await openPostCacheDb();
+  if (!db) return;
+  try {
+    await new Promise((resolve) => {
+      const tx = db.transaction(POST_CACHE_STORE_POSTS, 'readwrite');
+      tx.objectStore(POST_CACHE_STORE_POSTS).delete(eventId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {}
+}
+
+function buildCoalesceKey(relays, filter) {
+  return JSON.stringify({ r: [...(relays || [])].sort(), f: filter || {} });
+}
+
+function withTimeout(promise, ms, label = 'relay_timeout') {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(label)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+async function querySingleRelayWithTiming(relayUrl, filter, timeoutMs = RELAY_BASE_TIMEOUT_MS) {
+  const start = performance.now();
+  try {
+    const events = await withTimeout(pool.querySync([relayUrl], filter), timeoutMs, `timeout:${relayUrl}`);
+    const elapsed = performance.now() - start;
+    recordRelaySuccess(relayUrl, elapsed);
+    return { ok: true, relayUrl, elapsed, events: Array.isArray(events) ? events : [] };
+  } catch (err) {
+    const elapsed = performance.now() - start;
+    recordRelayFailure(relayUrl, elapsed, err);
+    return { ok: false, relayUrl, elapsed, error: err, events: [] };
+  }
+}
+
+/**
+ * Executa consulta competitiva nos relays Nostr:
+ * - Ordena relays pela saúde/latência histórica (EWMA) e ignora circuitos abertos temporariamente
+ * - Aplica timeout por relay para evitar travamento por relay lento (delay)
+ * - Faz retry com backoff exponencial + jitter quando nenhum relay responde no primeiro round
+ * - Coalesceia consultas idênticas em andamento
+ */
+async function resilientRelayQuery(filter, options = {}) {
+  if (!pool) return { events: [], fromFallbackRetry: false, healthyCount: 0 };
+  const timeoutMs = options.timeoutMs || RELAY_BASE_TIMEOUT_MS;
+  const maxRetries = options.maxRetries ?? 2;
+  const relays = getRankedRelays(options.relays || RELAYS);
+  const key = buildCoalesceKey(relays, filter);
+
+  if (inflightQueryCoalescer.has(key)) {
+    return inflightQueryCoalescer.get(key);
+  }
+
+  const runner = (async () => {
+    const byId = new Map();
+    let anySucceeded = false;
+    let attempt = 0;
+
+    while (attempt <= maxRetries) {
+      const currentRelays = getRankedRelays(options.relays || RELAYS);
+      // Fast relays first, plus hedged slower relays slightly delayed to avoid stampede
+      const fastBatch = currentRelays.slice(0, 3);
+      const hedgedBatch = currentRelays.slice(3);
+
+      const results = await Promise.all([
+        ...fastBatch.map(r => querySingleRelayWithTiming(r, filter, timeoutMs)),
+        ...hedgedBatch.map(async (r, idx) => {
+          await new Promise(res => setTimeout(res, 180 * (idx + 1)));
+          return querySingleRelayWithTiming(r, filter, Math.max(1800, timeoutMs - 200 * (idx + 1)));
+        })
+      ]);
+
+      for (const res of results) {
+        if (res.ok) anySucceeded = true;
+        for (const ev of res.events) {
+          if (ev?.id && !byId.has(ev.id)) byId.set(ev.id, ev);
+        }
+      }
+
+      if (byId.size > 0 || (anySucceeded && attempt >= 1)) {
+        break;
+      }
+
+      if (attempt < maxRetries) {
+        const backoff = Math.min(400 * Math.pow(2, attempt) + Math.floor(Math.random() * 220), 2500);
+        await new Promise(res => setTimeout(res, backoff));
+      }
+      attempt += 1;
+    }
+
+    const healthyCount = getRankedRelays(options.relays || RELAYS).filter(r => {
+      const st = getRelayHealth(r);
+      return !st.circuitOpenUntil || st.circuitOpenUntil <= Date.now();
+    }).length;
+
+    return {
+      events: Array.from(byId.values()),
+      fromFallbackRetry: attempt > 0,
+      healthyCount
+    };
+  })();
+
+  inflightQueryCoalescer.set(key, runner);
+  try {
+    return await runner;
+  } finally {
+    inflightQueryCoalescer.delete(key);
+  }
+}
+
+/**
+ * Publica evento Nostr de forma competitiva entre relays saudáveis,
+ * com verificação de ack/timeout e retry com backoff em caso de delay/falha.
+ */
+async function resilientRelayPublish(signedEvent, options = {}) {
+  if (!pool || !signedEvent) throw new Error('relay_pool_unavailable');
+  const maxRetries = options.maxRetries ?? 2;
+  const timeoutMs = options.timeoutMs || 4500;
+  let lastErr = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const ranked = getRankedRelays(options.relays || RELAYS);
+    const start = performance.now();
+    try {
+      const pubs = pool.publish(ranked, signedEvent);
+      const pubList = Array.isArray(pubs) ? pubs : [pubs];
+      const wrapped = pubList.map((p, idx) => {
+        const targetUrl = ranked[idx] || ranked[0] || 'relay';
+        return Promise.resolve(p)
+          .then((val) => {
+            recordRelaySuccess(targetUrl, performance.now() - start);
+            return val;
+          })
+          .catch((err) => {
+            recordRelayFailure(targetUrl, performance.now() - start, err);
+            throw err;
+          });
+      });
+      await withTimeout(Promise.any(wrapped), timeoutMs, 'publish_timeout');
+      return true;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxRetries) {
+        const backoff = Math.min(350 * Math.pow(2, attempt) + Math.floor(Math.random() * 200), 2200);
+        await new Promise(res => setTimeout(res, backoff));
+      }
+    }
+  }
+  throw lastErr || new Error('publish_failed');
+}
+
+function renderRelayStatusBanner(feedEl, message, isWarning = true) {
+  if (!feedEl) return;
+  const existing = feedEl.querySelector('[data-relay-status-banner]');
+  if (existing) existing.remove();
+  const banner = document.createElement('div');
+  banner.setAttribute('data-relay-status-banner', '1');
+  banner.className = isWarning
+    ? 'px-4 py-2 bg-amber-50 border-b border-amber-200/80 text-amber-800 text-[11px] font-medium flex items-center justify-between gap-2'
+    : 'px-4 py-2 bg-purple-50 border-b border-purple-200/70 text-secondary text-[11px] font-medium flex items-center justify-between gap-2';
+  banner.innerHTML = `<span><i class="fa-solid ${isWarning ? 'fa-triangle-exclamation' : 'fa-bolt'} mr-1.5"></i>${escapeHtml(message)}</span><button type="button" onclick="retryFeedNetworkSync(event)" class="px-2.5 py-1 rounded-full bg-white border border-current/20 text-[10px] font-semibold hover:opacity-90 flex-shrink-0">Tentar agora</button>`;
+  feedEl.prepend(banner);
+}
+
+window.retryFeedNetworkSync = async function(event) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  relayHealthMap.forEach((st) => { st.circuitOpenUntil = 0; st.consecutiveFailures = 0; });
+  persistRelayHealth();
+  await fetchNostrFeed({ forceNetwork: true });
+};
+
 async function deriveKeyFromPassword(password, salt = 'loresocial-salt-v1') {
   const enc = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
@@ -594,13 +1045,13 @@ async function publishEmailLoginIndex(privKey, pubkey, email) {
   const dTag = await emailIndexDTag(email);
   const content = JSON.stringify({ app: 'LorePlay', type: 'email-login-index', email: String(email).trim().toLowerCase(), pubkey, updatedAt: Math.floor(Date.now() / 1000) });
   const signedEvent = NostrTools.finalizeEvent({ kind: 30078, created_at: Math.floor(Date.now() / 1000), tags: [['d', dTag], ['client', 'LorePlay']], content }, privKey);
-  await Promise.any(pool.publish(RELAYS, signedEvent));
+  await resilientRelayPublish(signedEvent);
 }
 async function lookupPubkeyByEmail(email) {
   if (!pool || !email) return null;
   const dTag = await emailIndexDTag(email);
   try {
-    const events = await pool.querySync(RELAYS, { kinds: [30078], '#d': [dTag], limit: 10 });
+    const { events } = await resilientRelayQuery({ kinds: [30078], '#d': [dTag], limit: 10 });
     if (events?.length) {
       events.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
       const ev = events[0];
@@ -770,7 +1221,8 @@ window.publishInteractiveMicroApp = async function() {
     const payload = JSON.stringify({ app: 'LorePlay', type: 'interactive-microapp', title, cover, html });
     const tags = [['t', PAGE_ORIGIN_TAG], ['t', 'post-especial'], ['t', 'interativos'], ['t', visTag], ['client', 'LorePlay']];
     const signedEvent = NostrTools.finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: payload }, currentUserData.privateKey);
-    await Promise.any(pool.publish(RELAYS, signedEvent));
+    await resilientRelayPublish(signedEvent);
+    await savePostsToCache([signedEvent], 'publish');
     alert('Interativo publicado!');
     if (document.getElementById('interactiveTitleInput')) document.getElementById('interactiveTitleInput').value = '';
     clearInteractiveCoverSelection();
@@ -778,7 +1230,7 @@ window.publishInteractiveMicroApp = async function() {
     if (document.getElementById('interactiveHtmlInput')) document.getElementById('interactiveHtmlInput').value = '';
     setPostCreationMode('normal');
     switchSection('feed');
-    await fetchNostrFeed();
+    await fetchNostrFeed({ forceNetwork: true });
   } catch { alert('Erro ao publicar interativo.'); }
   finally { if (btn) btn.disabled = false; }
 };
@@ -791,15 +1243,23 @@ async function publishDeletionEvent(eventId, reason = '') {
     const tags = [['e', eventId], ['client', 'LorePlay']];
     const signed = NostrTools.finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags, content: reason || 'deleted' }, currentUserData.privateKey);
     deletedEventIds.add(eventId); persistDeletedIds();
-    if (pool) { try { await Promise.any(pool.publish(RELAYS, signed)); } catch (e) { console.warn(e); } }
+    await removePostFromCache(eventId);
+    if (pool) { try { await resilientRelayPublish(signed); } catch (e) { console.warn(e); } }
     return true;
   } catch (e) { console.error(e); return false; }
 }
 async function loadOwnDeletionsFromRelays() {
   if (!pool || !currentUserData.pubkey) return;
   try {
-    const dels = await pool.querySync(RELAYS, { kinds: [5], authors: [currentUserData.pubkey], limit: 100 });
-    (dels || []).forEach(ev => { (ev.tags || []).forEach(t => { if (t[0] === 'e' && t[1]) deletedEventIds.add(t[1]); }); });
+    const { events: dels } = await resilientRelayQuery({ kinds: [5], authors: [currentUserData.pubkey], limit: 100 });
+    for (const ev of dels || []) {
+      for (const t of ev.tags || []) {
+        if (t[0] === 'e' && t[1]) {
+          deletedEventIds.add(t[1]);
+          await removePostFromCache(t[1]);
+        }
+      }
+    }
     persistDeletedIds();
   } catch {}
 }
@@ -949,13 +1409,13 @@ async function loadDiscussionNetworkMedia(type, query) {
   try {
     if (pool) {
       const since = Math.floor(Date.now() / 1000) - 90 * 24 * 60 * 60;
-      let events = await pool.querySync(RELAYS, { kinds: [CUSTOM_MEDIA_KIND], '#t': [tagFilter], since, limit: 100 }) || [];
-      if (events.length < 8) {
-        const extra = await pool.querySync(RELAYS, { kinds: [CUSTOM_MEDIA_KIND], '#t': ['loresocial-media'], since, limit: 80 }) || [];
-        events = [...events, ...extra];
+      let { events } = await resilientRelayQuery({ kinds: [CUSTOM_MEDIA_KIND], '#t': [tagFilter], since, limit: 100 });
+      if (!events.length || events.length < 8) {
+        const { events: extra } = await resilientRelayQuery({ kinds: [CUSTOM_MEDIA_KIND], '#t': ['loresocial-media'], since, limit: 80 });
+        events = [...(events || []), ...(extra || [])];
       }
       const seen = new Set();
-      events.forEach(ev => {
+      (events || []).forEach(ev => {
         try {
           const data = JSON.parse(ev.content || '{}');
           if (data.lore !== 1 || data.type !== want || !data.url) return;
@@ -1010,7 +1470,7 @@ async function submitDiscussionMessageWithContent(content) {
       discussionMessagesCache.set(activeDiscussionPostId, list);
       renderDiscussionMessages(activeDiscussionPostId, true);
     }
-    if (pool) await Promise.any(pool.publish(RELAYS, signedEvent));
+    if (pool) await resilientRelayPublish(signedEvent);
   } catch (e) { console.error(e); alert('Não foi possível enviar.'); }
   finally { if (sendBtn) sendBtn.disabled = false; }
 }
@@ -1526,7 +1986,7 @@ async function loadDiscussionMessagesForPost(postId) {
   if (!pool || !postId) return;
   if (discussionSubscription) { try { discussionSubscription.close(); } catch {} discussionSubscription = null; }
   try {
-    const replies = await pool.querySync(RELAYS, { kinds: [1], '#e': [postId], limit: 150 });
+    const { events: replies } = await resilientRelayQuery({ kinds: [1], '#e': [postId], limit: 150 });
     const filtered = (replies || []).filter(r => r.id !== postId && !isDeletedEvent(r));
     const map = new Map((discussionMessagesCache.get(postId) || []).map(m => [m.id, m]));
     filtered.forEach(r => map.set(r.id, r));
@@ -1537,7 +1997,8 @@ async function loadDiscussionMessagesForPost(postId) {
     if (activeDiscussionPostId === postId) renderDiscussionMessages(postId, true);
   } catch (e) { console.warn(e); }
   try {
-    discussionSubscription = pool.subscribeMany(RELAYS, [{ kinds: [1], '#e': [postId], since: Math.floor(Date.now() / 1000) - 15 }], {
+    const activeRelays = getRankedRelays(RELAYS).slice(0, 4);
+    discussionSubscription = pool.subscribeMany(activeRelays, [{ kinds: [1], '#e': [postId], since: Math.floor(Date.now() / 1000) - 15 }], {
       onevent: async (ev) => {
         if (ev.id === postId || isDeletedEvent(ev)) return;
         const list = discussionMessagesCache.get(postId) || [];
@@ -1611,7 +2072,7 @@ function isCampaignActive(item) { return !(typeof item.timeLeft === 'number' && 
 async function fetchNetworkCampaigns(limit = 20) {
   if (!pool) return [];
   try {
-    const events = await pool.querySync(RELAYS, { kinds: [1], '#t': ['marketads'], limit: 80 });
+    const { events } = await resilientRelayQuery({ kinds: [1], '#t': ['marketads'], limit: 80 });
     const list = [], seen = new Set();
     (events || []).sort((a, b) => (b.created_at || 0) - (a.created_at || 0)).forEach(ev => {
       const tags = ev.tags || [];
@@ -1710,7 +2171,8 @@ window.startQrLoginSession = async function() {
     if (!qrOk) { if (statusEl) statusEl.textContent = 'Não foi possível gerar o QR.'; return; }
     if (statusEl) statusEl.textContent = 'Aguardando leitura no celular...';
     if (!pool) pool = new NostrTools.SimplePool();
-    qrLoginSub = pool.subscribeMany(RELAYS, [{ kinds: [QR_LOGIN_KIND], '#p': [qrLoginEphemeralPk], since: Math.floor(Date.now() / 1000) - 30 }], {
+    const qrRelays = getRankedRelays(RELAYS).slice(0, 4);
+    qrLoginSub = pool.subscribeMany(qrRelays, [{ kinds: [QR_LOGIN_KIND], '#p': [qrLoginEphemeralPk], since: Math.floor(Date.now() / 1000) - 30 }], {
       onevent: async (ev) => {
         try {
           const chTag = (ev.tags || []).find(t => t[0] === 'challenge' && t[1] === qrLoginChallenge);
@@ -1818,7 +2280,7 @@ async function handleScannedQrPayload(raw) {
     };
     const cipher = await nip04.encrypt(currentUserData.privateKey, targetPk, JSON.stringify(payload));
     const signedEvent = NostrTools.finalizeEvent({ kind: QR_LOGIN_KIND, created_at: Math.floor(Date.now() / 1000), tags: [['p', targetPk], ['challenge', challenge], ['client', 'LorePlay']], content: cipher }, currentUserData.privateKey);
-    await Promise.any(pool.publish(RELAYS, signedEvent));
+    await resilientRelayPublish(signedEvent);
     if (statusEl) statusEl.textContent = 'Enviado!';
     setTimeout(() => closeLinkDeviceModal(), 1500);
   } catch (e) { console.error(e); if (statusEl) statusEl.textContent = 'Falha ao enviar.'; alert('Erro ao enviar credenciais.'); }
@@ -1920,7 +2382,7 @@ window.translatePostText = async function(postId, textToTranslate) {
   if (!text) { el.innerHTML = `<span class="text-xs text-gray-400">Nada para traduzir.</span>`; el.classList.remove('hidden'); return; }
   el.innerHTML = `<span class="text-xs text-gray-400"><i class="fa-solid fa-spinner fa-spin"></i> Traduzindo...</span>`; el.classList.remove('hidden');
   try {
-    const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 4500))}&langpair=autodetect|pt`);
+    const res = await withTimeout(fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 4500))}&langpair=autodetect|pt`), 6000, 'translate_timeout');
     const data = await res.json();
     const translated = data?.responseData?.translatedText;
     if (!translated) throw new Error('fail');
@@ -2175,7 +2637,7 @@ async function fetchProfiles(pubkeys) {
   if (!pool || !pubkeys.length) return;
   const missing = pubkeys.filter(pk => pk && !profileCache.has(pk)); if (!missing.length) return;
   try {
-    const events = await pool.querySync(RELAYS, { kinds: [0], authors: missing, limit: missing.length });
+    const { events } = await resilientRelayQuery({ kinds: [0], authors: missing, limit: missing.length }, { timeoutMs: 2600, maxRetries: 1 });
     const latest = new Map();
     (events || []).forEach(ev => { const prev = latest.get(ev.pubkey); if (!prev || ev.created_at > prev.created_at) latest.set(ev.pubkey, ev); });
     latest.forEach((ev, pubkey) => {
@@ -2361,7 +2823,7 @@ function updatePostReactionUI(postId) {
 async function fetchEmojiReactionsForPosts(postIds) {
   if (!pool || !postIds.length) return;
   try {
-    const reactions = await pool.querySync(RELAYS, { kinds: [7], '#e': postIds });
+    const { events: reactions } = await resilientRelayQuery({ kinds: [7], '#e': postIds }, { timeoutMs: 2600, maxRetries: 1 });
     const latestByPostAndUser = new Map();
     const myByPost = new Map();
     (reactions || []).forEach(rx => {
@@ -2452,7 +2914,7 @@ window.reactWithEmoji = async function(postId, emoji, btnEl) {
       kind: 7, created_at: Math.floor(Date.now() / 1000), tags, content: emoji
     }, currentUserData.privateKey);
     userReactionEventByPost.set(postId, { emoji, eventId: signedEvent.id });
-    if (pool) await Promise.any(pool.publish(RELAYS, signedEvent));
+    if (pool) await resilientRelayPublish(signedEvent);
   } catch (e) { console.warn(e); }
 };
 
@@ -2537,7 +2999,7 @@ async function publishCreatorPrefsToNetwork() {
   const content = JSON.stringify({ app: 'LorePlay', type: 'creator-prefs', prioritize: [...prioritizeCreators], dismiss: [...dismissCreators], updatedAt: Math.floor(Date.now() / 1000) });
   try {
     const signedEvent = NostrTools.finalizeEvent({ kind: 30078, created_at: Math.floor(Date.now() / 1000), tags: [['d', CREATOR_PREFS_D_TAG], ['client', 'LorePlay']], content }, currentUserData.privateKey);
-    await Promise.any(pool.publish(RELAYS, signedEvent));
+    await resilientRelayPublish(signedEvent);
   } catch (e) { console.error(e); throw e; }
 }
 async function loadCreatorPrefsFromNetwork() {
@@ -2549,7 +3011,7 @@ async function loadCreatorPrefsFromNetwork() {
   } catch {}
   if (!currentUserData.pubkey || !pool) return;
   try {
-    const events = await pool.querySync(RELAYS, { kinds: [30078], authors: [currentUserData.pubkey], '#d': [CREATOR_PREFS_D_TAG], limit: 5 });
+    const { events } = await resilientRelayQuery({ kinds: [30078], authors: [currentUserData.pubkey], '#d': [CREATOR_PREFS_D_TAG], limit: 5 });
     if (!events?.length) return;
     events.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
     const data = JSON.parse(events[0].content || '{}');
@@ -2587,10 +3049,12 @@ window.openUserProfileModal = async function(pubkey) {
   header.innerHTML = `${bannerHtml}<div class="px-5 pb-5 flex flex-col items-center text-center"><div class="w-20 h-20 -mt-10 rounded-full bg-gray-200 flex items-center justify-center text-secondary overflow-hidden relative border-4 border-white shadow z-10">${avatarHtml}</div><div class="mt-2"><h2 class="font-bold text-base font-mono text-gray-900">${escapeHtml(displayName)}</h2>${aboutHtml}${linksHtml}</div>${followBtnHtml}</div>`;
   let userPosts = (cachedEvents || []).filter(ev => ev.pubkey === pubkey && isFromThisPage(ev) && !isDeletedEvent(ev));
   try {
-    const fromRelays = await pool.querySync(RELAYS, { kinds: [1], authors: [pubkey], '#t': [PAGE_ORIGIN_TAG], limit: 40 });
+    const { events: fromRelays } = await resilientRelayQuery({ kinds: [1], authors: [pubkey], '#t': [PAGE_ORIGIN_TAG], limit: 40 });
     if (fromRelays?.length) {
+      const validRelays = fromRelays.filter(e => isFromThisPage(e) && !isDeletedEvent(e));
+      await savePostsToCache(validRelays, 'profile');
       const map = new Map(userPosts.map(e => [e.id, e]));
-      fromRelays.filter(e => isFromThisPage(e) && !isDeletedEvent(e)).forEach(e => map.set(e.id, e));
+      validRelays.forEach(e => map.set(e.id, e));
       userPosts = Array.from(map.values());
     }
   } catch {}
@@ -2660,436 +3124,419 @@ window.switchLoginMethod = function(method) {
 window.generateNewAccessKey = function() {
   try {
     const sk = NostrTools.generateSecretKey();
-    document.getElementById('generatedKeyOutput').value = NostrTools.nip19.nsecEncode(sk);
-    window.__tempGeneratedSk = sk; alert('Chave gerada! Guarde-a com segurança.');
+    const out = document.getElementById('generatedKeyOutput');
+    if (out) { out.value = NostrTools.nip19.nsecEncode(sk); out.dataset.rawHex = bytesToHex(sk); }
   } catch { alert('Erro ao gerar chave.'); }
 };
-window.handleAuthSubmit = async function(event) {
-  event.preventDefault();
-  let privKeyToUse = null, customUsername = '', regEmail = '', regPassword = '';
+window.handleAuthSubmit = async function(e) {
+  e.preventDefault();
   if (currentAuthMode === 'register') {
-    const nsec = document.getElementById('generatedKeyOutput').value.trim();
-    customUsername = document.getElementById('registerUsernameInput').value.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
-    regEmail = String(document.getElementById('registerEmailInput')?.value || '').trim().toLowerCase();
-    regPassword = String(document.getElementById('registerPasswordInput')?.value ?? '');
-    if (!nsec) { alert('Gere sua chave primeiro.'); return; }
-    if (!customUsername) { alert('Escolha um nome de usuário.'); return; }
-    if (!regEmail || !regEmail.includes('@')) { alert('Informe um e-mail válido.'); return; }
-    if (!regPassword || regPassword.length < 6) { alert('A senha deve ter no mínimo 6 caracteres.'); return; }
+    const username = document.getElementById('registerUsernameInput')?.value.trim();
+    const email = document.getElementById('registerEmailInput')?.value.trim().toLowerCase();
+    const password = document.getElementById('registerPasswordInput')?.value || '';
+    const keyInput = document.getElementById('generatedKeyOutput');
+    let rawKey = keyInput?.value.trim() || keyInput?.dataset.rawHex || '';
+    if (!username) { alert('Informe um nome de usuário.'); return; }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { alert('Informe um e-mail válido.'); return; }
+    if (password.length < 6) { alert('A senha deve ter pelo menos 6 caracteres.'); return; }
+    if (!rawKey) { generateNewAccessKey(); rawKey = keyInput?.value.trim() || keyInput?.dataset.rawHex || ''; if (!rawKey) return; }
     try {
-      if (window.__tempGeneratedSk) privKeyToUse = window.__tempGeneratedSk;
-      else { const decoded = NostrTools.nip19.decode(nsec); if (decoded.type !== 'nsec') throw new Error('invalid'); privKeyToUse = decoded.data; }
-    } catch { alert('Chave inválida.'); return; }
-  } else if (currentLoginMethod === 'qr') return;
-  else if (currentLoginMethod === 'email') {
-    const email = String(document.getElementById('authEmailInput')?.value || '').trim().toLowerCase();
-    const password = String(document.getElementById('authPasswordInput')?.value ?? '');
-    const npubInput = String(document.getElementById('authNpubInput')?.value || '').trim();
-    if (!email || !password) { alert('Preencha e-mail e senha.'); return; }
-    let session = {}, backup = {};
-    try { session = JSON.parse(localStorage.getItem('nostr_session') || '{}'); } catch {}
-    try { backup = JSON.parse(localStorage.getItem('loresocial_login_credentials') || '{}'); } catch {}
-    const savedEmail = String(session.loginEmail || session.email || backup.loginEmail || backup.email || '').trim().toLowerCase();
-    const savedPassword = String(session.loginPassword || session.password || backup.loginPassword || backup.password || '');
-    let privateKeyHex = session.privateKeyHex || backup.privateKeyHex || '';
-    const localEmailOk = savedEmail && savedEmail === email;
-    const localPassOk = savedPassword && (savedPassword === password || savedPassword.trim() === password.trim());
-    if (localEmailOk && localPassOk && privateKeyHex) {
-      try {
-        privKeyToUse = hexToBytes(privateKeyHex);
-        const nick = session.nickname || backup.nickname || '';
-        if (nick) customUsername = String(nick).replace(/^@/, '');
-        if (session.avatarUrl || backup.avatarUrl) currentUserData.avatarUrl = session.avatarUrl || backup.avatarUrl;
-        session.loginEmail = savedEmail; session.loginPassword = savedPassword; session.privateKeyHex = privateKeyHex;
-        if (!session.pubkey && backup.pubkey) session.pubkey = backup.pubkey;
-        localStorage.setItem('nostr_session', JSON.stringify(session)); syncCredentialsBackup(session);
-      } catch { alert('Sessão local inválida. Tente com nsec.'); return; }
-    } else {
-      let targetPubkey = null;
-      if (npubInput) {
-        try {
-          if (npubInput.startsWith('npub')) { const decoded = NostrTools.nip19.decode(npubInput); if (decoded.type === 'npub') targetPubkey = decoded.data; }
-          else if (/^[0-9a-f]{64}$/i.test(npubInput)) targetPubkey = npubInput.toLowerCase();
-        } catch { alert('npub inválido.'); return; }
-      }
-      if (!targetPubkey) {
-        const maybe = session.pubkey || backup.pubkey || '';
-        if (maybe) {
-          if (String(maybe).startsWith('npub')) { try { const d = NostrTools.nip19.decode(maybe); if (d.type === 'npub') targetPubkey = d.data; } catch {} }
-          else targetPubkey = maybe;
-        }
-      }
-      if (!targetPubkey) {
-        if (!pool) { alert('Relays ainda não conectaram.'); return; }
-        targetPubkey = await lookupPubkeyByEmail(email);
-      }
-      if (!targetPubkey) { alert('Conta não encontrada com este e-mail.'); return; }
-      if (!pool) { alert('Relays ainda não conectaram.'); return; }
-      try {
-        const events = await pool.querySync(RELAYS, { kinds: [0], authors: [targetPubkey], limit: 5 });
-        if (!events?.length) { alert('Perfil não encontrado.'); return; }
-        events.sort((a, b) => b.created_at - a.created_at);
-        const profile = JSON.parse(events[0].content || '{}');
-        if ((profile.login_email || '').toLowerCase() !== email) { alert('E-mail não confere.'); return; }
-        if (!profile.encrypted_private_key) { alert('Conta sem chave protegida. Entre com nsec.'); return; }
-        privateKeyHex = await decryptPrivateKey(profile.encrypted_private_key, password);
-        if (!privateKeyHex) { alert('Senha incorreta.'); return; }
-        privKeyToUse = hexToBytes(privateKeyHex);
-        if (profile.name) customUsername = String(profile.name).replace(/^@/, '');
-        if (profile.picture) currentUserData.avatarUrl = profile.picture;
-        const nextLocal = { pubkey: targetPubkey, privateKeyHex, nickname: customUsername ? '@' + customUsername : '', avatarUrl: profile.picture || '', about: profile.about || '', loginEmail: email, loginPassword: password };
-        localStorage.setItem('nostr_session', JSON.stringify(nextLocal)); syncCredentialsBackup(nextLocal);
-      } catch (err) { console.error(err); alert('Erro ao logar.'); return; }
-    }
-  } else {
-    const inputVal = document.getElementById('authKeyInput').value.trim();
-    if (!inputVal) { alert('Insira sua chave.'); return; }
-    try {
-      if (inputVal.startsWith('nsec')) { const decoded = NostrTools.nip19.decode(inputVal); if (decoded.type !== 'nsec') throw new Error('not nsec'); privKeyToUse = decoded.data; }
-      else privKeyToUse = hexToBytes(inputVal);
-    } catch { alert('Chave inválida.'); return; }
+      let privKeyToUse;
+      if (rawKey.startsWith('nsec1')) { const decoded = NostrTools.nip19.decode(rawKey); if (decoded.type !== 'nsec') throw new Error('Chave inválida.'); privKeyToUse = decoded.data; }
+      else if (/^[0-9a-fA-F]{64}$/.test(rawKey)) privKeyToUse = hexToBytes(rawKey);
+      else throw new Error('Formato de chave não reconhecido.');
+      const pubKey = NostrTools.getPublicKey(privKeyToUse), privKeyHex = bytesToHex(privKeyToUse), encryptedPrivKey = await encryptPrivateKey(privKeyHex, password);
+      const profileEvent = NostrTools.finalizeEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [['client', 'LorePlay']], content: JSON.stringify({ name: username, display_name: username, login_email: email, encrypted_private_key: encryptedPrivKey }) }, privKeyToUse);
+      if (pool) { try { await resilientRelayPublish(profileEvent); await publishEmailLoginIndex(privKeyToUse, pubKey, email); } catch (err) { console.warn(err); } }
+      const nick = '@' + username;
+      currentUserData.privateKey = privKeyToUse; currentUserData.pubkey = pubKey; currentUserData.nickname = nick; currentUserData.avatarUrl = '';
+      const sessionObj = { pubkey: pubKey, privateKeyHex: privKeyHex, nickname: nick, avatarUrl: '', about: '', loginEmail: email, loginPassword: password };
+      localStorage.setItem('nostr_session', JSON.stringify(sessionObj));
+      localStorage.setItem('isLoggedIn', 'true');
+      syncCredentialsBackup(sessionObj);
+      applyUserDataToInterface(); closeAuthModal();
+      fetchNostrFeed(); loadUserContactList();
+      alert(`Conta criada! Nsec: ${NostrTools.nip19.nsecEncode(privKeyToUse)}`);
+    } catch (err) { alert('Erro ao criar conta: ' + (err.message || err)); }
+    return;
   }
+  if (currentLoginMethod === 'email') {
+    const emailInput = document.getElementById('authEmailInput')?.value.trim().toLowerCase();
+    const password = document.getElementById('authPasswordInput')?.value || '';
+    const npubInput = document.getElementById('authNpubInput')?.value.trim();
+    if (!emailInput || !password) { alert('Informe o e-mail e a senha.'); return; }
+    try {
+      let targetPubkey = '';
+      if (npubInput) { const decodedNpub = NostrTools.nip19.decode(npubInput); if (decodedNpub.type !== 'npub') throw new Error('npub inválido.'); targetPubkey = decodedNpub.data; }
+      else { targetPubkey = await lookupPubkeyByEmail(emailInput); if (!targetPubkey) throw new Error('E-mail não encontrado na rede Nostr.'); }
+      await fetchProfiles([targetPubkey]);
+      const p = profileCache.get(targetPubkey);
+      if (!p?.encrypted_private_key) throw new Error('Perfil não possui backup de chave.');
+      const decryptedHex = await decryptPrivateKey(p.encrypted_private_key, password);
+      if (!decryptedHex || !/^[0-9a-fA-F]{64}$/.test(decryptedHex)) throw new Error('Senha incorreta.');
+      const privKeyToUse = hexToBytes(decryptedHex), pubKey = NostrTools.getPublicKey(privKeyToUse);
+      if (pubKey !== targetPubkey) throw new Error('Chave não corresponde ao perfil.');
+      const nick = p.name ? '@' + p.name : '@' + NostrTools.nip19.npubEncode(pubKey).substring(0, 12) + '...';
+      currentUserData.privateKey = privKeyToUse; currentUserData.pubkey = pubKey; currentUserData.nickname = nick; currentUserData.avatarUrl = p.picture || '';
+      const sessionObj = { pubkey: pubKey, privateKeyHex: decryptedHex, nickname: nick, avatarUrl: p.picture || '', about: p.about || '', loginEmail: emailInput, loginPassword: password };
+      localStorage.setItem('nostr_session', JSON.stringify(sessionObj));
+      localStorage.setItem('isLoggedIn', 'true');
+      syncCredentialsBackup(sessionObj);
+      applyUserDataToInterface(); updateProfileAboutDisplay(p.about || ''); closeAuthModal();
+      fetchNostrFeed(); loadUserContactList();
+      loadOwnDeletionsFromRelays().then(() => renderFeeds());
+      loadCreatorPrefsFromNetwork().then(() => renderFeeds());
+      alert('Login realizado com sucesso!');
+    } catch (err) { alert('Falha no login por e-mail: ' + (err.message || err)); }
+    return;
+  }
+  const key = document.getElementById('authKeyInput')?.value.trim();
+  if (!key) { alert('Insira sua chave privada (nsec).'); return; }
   try {
-    const pubKey = NostrTools.getPublicKey(privKeyToUse);
-    const npub = NostrTools.nip19.npubEncode(pubKey);
+    let privKeyToUse;
+    if (key.startsWith('nsec1')) { const decoded = NostrTools.nip19.decode(key); if (decoded.type !== 'nsec') throw new Error('Chave inválida.'); privKeyToUse = decoded.data; }
+    else if (/^[0-9a-fA-F]{64}$/.test(key)) privKeyToUse = hexToBytes(key);
+    else throw new Error('Formato de chave inválido.');
+    const pubKey = NostrTools.getPublicKey(privKeyToUse), privKeyHex = bytesToHex(privKeyToUse);
     currentUserData.privateKey = privKeyToUse; currentUserData.pubkey = pubKey;
-    currentUserData.nickname = customUsername ? '@' + customUsername : ('@' + npub.substring(0, 12) + '...');
-    let prevSession = {}, backup = {};
-    try { prevSession = JSON.parse(localStorage.getItem('nostr_session') || '{}'); } catch {}
-    try { backup = JSON.parse(localStorage.getItem('loresocial_login_credentials') || '{}'); } catch {}
-    let keepEmail = prevSession.loginEmail || prevSession.email || backup.loginEmail || backup.email || '';
-    let keepPassword = prevSession.loginPassword || prevSession.password || backup.loginPassword || backup.password || '';
-    if (currentAuthMode === 'register' && regEmail && regPassword) { keepEmail = regEmail; keepPassword = regPassword; }
-    const nextSession = { pubkey: currentUserData.pubkey, privateKeyHex: bytesToHex(privKeyToUse), nickname: currentUserData.nickname, avatarUrl: currentUserData.avatarUrl || prevSession.avatarUrl || backup.avatarUrl || '', about: prevSession.about || '' };
-    if (keepEmail) nextSession.loginEmail = String(keepEmail).trim();
-    if (keepPassword) nextSession.loginPassword = String(keepPassword);
-    localStorage.setItem('nostr_session', JSON.stringify(nextSession));
+    currentUserData.nickname = '@' + NostrTools.nip19.npubEncode(pubKey).substring(0, 12) + '...';
+    const sessionObj = { pubkey: pubKey, privateKeyHex: privKeyHex, nickname: currentUserData.nickname, avatarUrl: '', about: '' };
+    localStorage.setItem('nostr_session', JSON.stringify(sessionObj));
     localStorage.setItem('isLoggedIn', 'true');
-    syncCredentialsBackup(nextSession);
-    if (currentAuthMode === 'register' && customUsername) {
-      const privateKeyHex = bytesToHex(privKeyToUse);
-      let encrypted_private_key = '';
-      try { if (regEmail && regPassword) encrypted_private_key = await encryptPrivateKey(privateKeyHex, regPassword); } catch (e) { console.error(e); }
-      const metadata = { name: customUsername, picture: '', about: '', login_email: regEmail || undefined, encrypted_private_key: encrypted_private_key || undefined };
-      const signedEvent = NostrTools.finalizeEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [], content: JSON.stringify(metadata) }, privKeyToUse);
-      try { await Promise.any(pool.publish(RELAYS, signedEvent)); } catch (e) { console.error(e); }
-      profileCache.set(pubKey, metadata);
-      if (regEmail && regPassword) { try { await publishEmailLoginIndex(privKeyToUse, pubKey, regEmail); } catch (e) { console.error(e); } }
-    }
-    alert('Autenticado com sucesso!');
+    syncCredentialsBackup(sessionObj);
     applyUserDataToInterface(); closeAuthModal();
     fetchNostrFeed(); loadUserContactList();
     loadOwnDeletionsFromRelays().then(() => renderFeeds());
     loadCreatorPrefsFromNetwork().then(() => renderFeeds());
-    if (currentAuthMode === 'login') {
-      fetchProfiles([pubKey]).then(() => {
-        const p = profileCache.get(pubKey);
-        if (p?.name) { currentUserData.nickname = '@' + p.name; applyUserDataToInterface(); }
-        if (p?.picture) { currentUserData.avatarUrl = p.picture; setAvatarEverywhere(p.picture); }
-        updateProfileAboutDisplay(p?.about || '');
-      });
-    }
-  } catch (e) { console.error(e); alert('Erro ao processar o login.'); }
-};
-function loadSessionFromNostr() {
-  const raw = localStorage.getItem('nostr_session'); if (!raw) return;
-  try {
-    const parsed = JSON.parse(raw); if (!parsed.privateKeyHex) return;
-    currentUserData.privateKey = hexToBytes(parsed.privateKeyHex);
-    currentUserData.pubkey = parsed.pubkey;
-    currentUserData.nickname = parsed.nickname || '@anonimo';
-    currentUserData.avatarUrl = parsed.avatarUrl || '';
-    applyUserDataToInterface(); fetchNostrFeed(); loadUserContactList();
-    loadOwnDeletionsFromRelays().then(() => renderFeeds());
-    loadCreatorPrefsFromNetwork().then(() => renderFeeds());
-    if (currentUserData.pubkey) {
-      fetchProfiles([currentUserData.pubkey]).then(() => {
-        const p = profileCache.get(currentUserData.pubkey);
-        if (p?.name) { currentUserData.nickname = '@' + p.name; applyUserDataToInterface(); }
-        if (p?.picture) { currentUserData.avatarUrl = p.picture; setAvatarEverywhere(p.picture); }
-        updateProfileAboutDisplay(p?.about || parsed.about || '');
-      });
-    }
-  } catch { localStorage.removeItem('nostr_session'); localStorage.removeItem('isLoggedIn'); }
-}
-window.logoutAccount = function() {
-  let session = {}, backup = {};
-  try { session = JSON.parse(localStorage.getItem('nostr_session') || '{}'); } catch {}
-  try { backup = JSON.parse(localStorage.getItem('loresocial_login_credentials') || '{}'); } catch {}
-  const email = session.loginEmail || session.email || backup.loginEmail || backup.email || '';
-  const password = session.loginPassword || session.password || backup.loginPassword || backup.password || '';
-  const privateKeyHex = session.privateKeyHex || backup.privateKeyHex || '';
-  localStorage.removeItem('isLoggedIn');
-  if (privateKeyHex) {
-    const kept = { pubkey: session.pubkey || backup.pubkey || '', privateKeyHex, nickname: session.nickname || backup.nickname || '', avatarUrl: session.avatarUrl || backup.avatarUrl || '', about: session.about || '' };
-    if (email) kept.loginEmail = email; if (password) kept.loginPassword = password;
-    localStorage.setItem('nostr_session', JSON.stringify(kept)); syncCredentialsBackup(kept);
-  }
-  currentUserData = { pubkey: '', privateKey: null, nickname: '@anonimo', avatarUrl: '' };
-  followingList.clear(); prioritizeCreators.clear(); dismissCreators.clear();
-  userReactionEventByPost.clear();
-  updateProfileAboutDisplay(''); alert('Sessão encerrada.'); openAuthModal();
-};
-async function loadUserContactList() {
-  if (!pool || !currentUserData.pubkey) return;
-  try {
-    const contactEvent = await pool.get(RELAYS, { kinds: [3], authors: [currentUserData.pubkey] });
-    if (contactEvent?.tags) {
-      followingList.clear();
-      contactEvent.tags.forEach(tag => { if (tag[0] === 'p' && tag[1]) followingList.add(tag[1]); });
-    }
-    renderFeeds();
-  } catch {}
-}
-async function publishContactList() {
-  if (!currentUserData.privateKey || !pool) return;
-  const tags = Array.from(followingList).map(pk => ['p', pk]);
-  tags.push(['client', 'LorePlay']);
-  try {
-    const signedEvent = NostrTools.finalizeEvent({ kind: 3, created_at: Math.floor(Date.now() / 1000), tags, content: '' }, currentUserData.privateKey);
-    await Promise.any(pool.publish(RELAYS, signedEvent));
-  } catch (e) { console.error(e); throw e; }
-}
-window.toggleFollowUser = async function(pubkey) {
-  if (!pubkey) return;
-  if (!currentUserData.privateKey) { alert('Faça login para seguir.'); openAuthModal(); return; }
-  if (pubkey === currentUserData.pubkey) return;
-  const wasFollowing = followingList.has(pubkey);
-  if (wasFollowing) followingList.delete(pubkey); else followingList.add(pubkey);
-  const btn = document.getElementById(`followBtn-${pubkey}`);
-  if (btn) {
-    const nowFollowing = followingList.has(pubkey);
-    btn.className = `mt-3 px-5 py-2 rounded-xl text-xs font-semibold transition ${nowFollowing ? 'bg-gray-100 text-gray-700 border border-gray-200' : 'bg-secondary text-white'}`;
-    btn.innerHTML = `<i class="fa-solid ${nowFollowing ? 'fa-user-check' : 'fa-user-plus'} mr-1"></i>${nowFollowing ? 'Seguindo' : 'Seguir'}`;
-  }
-  try { await publishContactList(); renderFeeds(); }
-  catch {
-    if (wasFollowing) followingList.add(pubkey); else followingList.delete(pubkey);
-    if (btn) {
-      const nowFollowing = followingList.has(pubkey);
-      btn.className = `mt-3 px-5 py-2 rounded-xl text-xs font-semibold transition ${nowFollowing ? 'bg-gray-100 text-gray-700 border border-gray-200' : 'bg-secondary text-white'}`;
-      btn.innerHTML = `<i class="fa-solid ${nowFollowing ? 'fa-user-check' : 'fa-user-plus'} mr-1"></i>${nowFollowing ? 'Seguindo' : 'Seguir'}`;
-    }
-    alert('Não foi possível atualizar nos relays.');
-  }
-};
-window.publishNostrNote = async function() {
-  if (!currentUserData.privateKey) { alert('Faça login primeiro.'); openAuthModal(); return; }
-  if (postMediaUploading) { alert('Aguarde o upload.'); return; }
-  const visTag = VISIBILITY_TAGS[selectedVisibilityTag] ? selectedVisibilityTag : 'publico';
-  const modeTag = postCreationMode === 'especial' ? 'post-especial' : 'post-normal';
-  if (postCreationMode === 'especial') {
-    if (selectedSpecialPostOption === 'interativos') { await publishInteractiveMicroApp(); return; }
-    if (!selectedSpecialPostOption) { alert('Escolha uma opção de post especial.'); return; }
-    const tags = [['t', PAGE_ORIGIN_TAG], ['t', modeTag], ['t', selectedSpecialPostOption], ['client', 'LorePlay']];
-    try {
-      const signedEvent = NostrTools.finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: '' }, currentUserData.privateKey);
-      await Promise.any(pool.publish(RELAYS, signedEvent));
-      alert('Publicado!');
-      selectPostVisibilityTag('publico'); setPostCreationMode('normal');
-      switchSection('feed'); await fetchNostrFeed();
-    } catch { alert('Erro ao publicar.'); }
-    return;
-  }
-  const ytRaw = (document.getElementById('youtubeEmbedInput')?.value || '').trim();
-  const discussionPrompt = (document.getElementById('discussionPromptInput')?.value || '').trim();
-  let finalDesc = selectedEmbedDescriptor || (selectedFileUrl ? parseSocialEmbed(selectedFileUrl) : null);
-  if (ytRaw) {
-    const parsedFromInput = parseSocialEmbed(ytRaw);
-    if (!parsedFromInput) { alert('Insira um link ou código embed válido do YouTube, TikTok, X/Twitter, Instagram, Bluesky ou Reddit.'); return; }
-    finalDesc = parsedFromInput;
-  }
-  if (!finalDesc) { alert('Insira o link de uma postagem para incorporar.'); return; }
-  const tags = [
-    ['t', PAGE_ORIGIN_TAG],
-    ['t', visTag],
-    ['t', modeTag],
-    ['t', `embed-${finalDesc.platform}`],
-    ['embed', finalDesc.embedUrl],
-    ['url', finalDesc.originalUrl],
-    ['client', 'LorePlay']
-  ];
-  if (discussionPrompt) tags.push(['discussion_prompt', discussionPrompt]);
-  try {
-    const signedEvent = NostrTools.finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content: finalDesc.originalUrl }, currentUserData.privateKey);
-    await Promise.any(pool.publish(RELAYS, signedEvent));
-    alert('Publicado!');
-    removeSelectedFile(); selectPostVisibilityTag('publico'); setPostCreationMode('normal');
-    switchSection('feed'); await fetchNostrFeed();
-  } catch { alert('Erro ao publicar.'); }
-};
-window.removeSelectedFile = function() {
-  const ytInput = document.getElementById('youtubeEmbedInput');
-  if (ytInput) ytInput.value = '';
-  const promptInput = document.getElementById('discussionPromptInput');
-  if (promptInput) promptInput.value = '';
-  selectedFileUrl = null; selectedFileType = null; selectedEmbedDescriptor = null;
-  updateYoutubePreviewUI(null, '');
-};
-async function fetchNostrFeed() {
-  if (!pool) return;
-  const feed = document.getElementById('feed-para-voce');
-  feed.innerHTML = getFeedSkeletonHtml(3);
-  try {
-    const events = await pool.querySync(RELAYS, { kinds: [1], '#t': [PAGE_ORIGIN_TAG], limit: 120 });
-    const pageEvents = (events || []).filter(e => isFromThisPage(e) && !isDeletedEvent(e));
-    if (pageEvents.length) {
-      const unique = Array.from(new Map(pageEvents.map(e => [e.id, e])).values());
-      cachedEvents = unique;
-      oldestTimestamp = Math.min(...unique.map(e => e.created_at));
-      await fetchEmojiReactionsForPosts(unique.map(e => e.id));
-      renderFeeds();
-    } else feed.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Nenhum post publicado nesta página ainda.</div>`;
-  } catch { feed.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Falha ao conectar aos relays.</div>`; }
-}
-async function fetchMoreNostrFeed() {
-  if (!pool || isLoadingMore) return;
-  isLoadingMore = true;
-  document.getElementById('feed-loading-more')?.classList.remove('hidden');
-  try {
-    const events = await pool.querySync(RELAYS, { kinds: [1], '#t': [PAGE_ORIGIN_TAG], until: oldestTimestamp - 1, limit: 50 });
-    const pageEvents = (events || []).filter(e => isFromThisPage(e) && !isDeletedEvent(e));
-    if (pageEvents.length) {
-      const unique = Array.from(new Map(pageEvents.map(e => [e.id, e])).values());
-      oldestTimestamp = Math.min(oldestTimestamp, ...unique.map(e => e.created_at));
-      const map = new Map(cachedEvents.map(e => [e.id, e]));
-      unique.forEach(e => map.set(e.id, e));
-      cachedEvents = Array.from(map.values()).filter(e => !isDeletedEvent(e));
-      await fetchEmojiReactionsForPosts(unique.map(e => e.id));
-      renderFeeds();
-    }
-  } catch {}
-  finally { isLoadingMore = false; document.getElementById('feed-loading-more')?.classList.add('hidden'); }
-}
-window.toggleReadMore = function(btn) {
-  const container = btn.closest('.post-content-container');
-  const shortText = container.querySelector('.post-text-short'), fullText = container.querySelector('.post-text-full');
-  if (fullText.classList.contains('hidden')) { shortText.classList.add('hidden'); fullText.classList.remove('hidden'); btn.textContent = 'Ver menos'; }
-  else { shortText.classList.remove('hidden'); fullText.classList.add('hidden'); btn.textContent = 'Ver mais'; }
-};
-function matchesFeedSearch(ev, rawQuery) {
-  const q = String(rawQuery || '').trim().toLowerCase();
-  if (!q) return true;
-  const p = profileCache.get(ev.pubkey) || {};
-  const authorName = String(p.name || '').toLowerCase();
-  const pubkey = String(ev.pubkey || '').toLowerCase();
-  const content = String(ev.content || '').toLowerCase();
-  const prompt = getDiscussionPromptFromEvent(ev).toLowerCase();
-  const interactive = getInteractivePayloadFromEvent(ev);
-  const title = interactive ? String(interactive.title || '').toLowerCase() : '';
-  const tagsText = Array.isArray(ev.tags) ? ev.tags.map(t => (t || []).join(' ')).join(' ').toLowerCase() : '';
-  const cleanQ = q.replace(/^[@#]+/, '');
-  if (!cleanQ) return true;
-  return authorName.includes(cleanQ) || pubkey.includes(cleanQ) || content.includes(cleanQ) || prompt.includes(cleanQ) || title.includes(cleanQ) || tagsText.includes(cleanQ);
-}
-async function renderFeeds() {
-  const feedParaVoce = document.getElementById('feed-para-voce');
-  const searchQuery = (document.getElementById('feedSearchInput')?.value || '').trim();
-  const clearBtn = document.getElementById('feedSearchClearBtn');
-  if (clearBtn) clearBtn.classList.toggle('hidden', !searchQuery);
-  partnerCursor = 0;
-  let eligibleEvents = cachedEvents.filter(e => isFeedEligiblePost(e) && !dismissCreators.has(e.pubkey));
-  if (paraVoceSubfeed === 'seguindo') {
-    if (!currentUserData.pubkey) { feedParaVoce.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Faça login para ver quem você segue.</div>`; return; }
-    eligibleEvents = eligibleEvents.filter(e => followingList.has(e.pubkey));
-  } else if (paraVoceSubfeed === 'amigos') {
-    if (!currentUserData.pubkey) { feedParaVoce.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Faça login para ver amigos.</div>`; return; }
-    eligibleEvents = eligibleEvents.filter(e => followingList.has(e.pubkey) && e.tags?.some(t => t[0] === 'p' && t[1] === currentUserData.pubkey));
-  } else if (paraVoceSubfeed === 'meus-post') {
-    if (!currentUserData.pubkey) { feedParaVoce.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Faça login para ver seus posts.</div>`; return; }
-    eligibleEvents = eligibleEvents.filter(e => e.pubkey === currentUserData.pubkey);
-  }
-  if (selectedThemes.length > 0) {
-    eligibleEvents = eligibleEvents.filter(ev => {
-      const tags = extractHashtags(ev.content);
-      return selectedThemes.some(th => (THEME_HASHTAGS[th] || [th]).some(h => tags.includes(h.toLowerCase())));
+    fetchProfiles([pubKey]).then(() => {
+      const p = profileCache.get(pubKey);
+      if (p?.name) { currentUserData.nickname = '@' + p.name; applyUserDataToInterface(); }
+      if (p?.picture) { currentUserData.avatarUrl = p.picture; setAvatarEverywhere(p.picture); }
+      updateProfileAboutDisplay(p?.about || '');
     });
-  }
-  const normalizedHashtag = normalizeHashtagQuery(searchQuery);
-  if (normalizedHashtag && searchQuery.startsWith('#')) {
-    eligibleEvents = eligibleEvents.filter(ev => {
-      const tags = extractHashtags(ev.content);
-      const eventTags = (ev.tags || []).filter(t => t[0] === 't' && t[1]).map(t => String(t[1]).toLowerCase());
-      return tags.includes(normalizedHashtag) || eventTags.includes(normalizedHashtag);
-    });
-  } else if (searchQuery) {
-    eligibleEvents = eligibleEvents.filter(ev => matchesFeedSearch(ev, searchQuery));
-  }
-  await fetchProfiles([...new Set(eligibleEvents.map(e => e.pubkey))]);
-  eligibleEvents = eligibleEvents.filter(ev => { const p = profileCache.get(ev.pubkey); return !!(p && p.name); });
-  if (mediaFilter === 'media') eligibleEvents = eligibleEvents.filter(e => extractMediaAndCleanText(e).mediaHtml !== '');
-  else if (mediaFilter === 'text') eligibleEvents = eligibleEvents.filter(e => extractMediaAndCleanText(e).mediaHtml === '');
-  if (feedSort === 'popular') eligibleEvents.sort((a, b) => { const d = getPostEngagement(b) - getPostEngagement(a); return d !== 0 ? d : b.created_at - a.created_at; });
-  else eligibleEvents.sort((a, b) => b.created_at - a.created_at);
-  if (paraVoceSubfeed === 'para-voce' && prioritizeCreators.size > 0) {
-    const prio = [], rest = [];
-    eligibleEvents.forEach(ev => (prioritizeCreators.has(ev.pubkey) ? prio : rest).push(ev));
-    eligibleEvents = [...prio, ...rest];
-  }
-  if (!eligibleEvents.length) {
-    feedParaVoce.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">${searchQuery ? 'Nenhuma publicação encontrada.' : 'Nenhuma publicação disponível no momento.'}</div>`;
-    return;
-  }
-  let html = '', renderedCount = 0;
-  for (const ev of eligibleEvents) {
-    const p = profileCache.get(ev.pubkey);
-    html += buildFbPostHtml(ev, p);
-    renderedCount += 1;
-    if (renderedCount % PARTNER_EVERY === 0) {
-      const partnerItem = nextPartnerCampaign();
-      if (partnerItem) html += buildPartnerPostHtml(partnerItem);
-    }
-  }
-  feedParaVoce.innerHTML = html || `<div class="p-6 text-center text-xs text-gray-500">Nenhuma publicação disponível no momento.</div>`;
-  if (safeMode) setTimeout(() => scanAndClassifyImages(), 400);
-}
-window.switchSection = function(sectionId) {
-  closeAllPostMenus(); closeEmojiReactionPopup(); closeParaVoceDropdown();
-  if (sectionId !== 'feed') closePostDiscussionModal();
-  if (sectionId === 'postar' && !currentUserData.privateKey) { alert('Faça login primeiro para postar.'); openAuthModal(); return; }
-  document.querySelectorAll('.content-section').forEach(sec => sec.classList.add('hidden'));
-  document.getElementById(`section-${sectionId}`)?.classList.remove('hidden');
-  document.getElementById('section-postar')?.classList.toggle('md-desktop-show', sectionId !== 'menu');
-  syncRestrictedModeCardVisibility(sectionId);
-  document.querySelectorAll('.nav-link').forEach(link => {
-    const icon = link.querySelector('i'), span = link.querySelector('span');
-    link.classList.remove('text-secondary'); link.classList.add('text-gray-700');
-    icon?.classList.remove('text-secondary'); span?.classList.remove('font-semibold'); span?.classList.add('font-medium');
-  });
-  const activeLink = document.getElementById(`nav-${sectionId}`);
-  if (activeLink) {
-    activeLink.classList.remove('text-gray-700'); activeLink.classList.add('text-secondary');
-    activeLink.querySelector('i')?.classList.add('text-secondary');
-    activeLink.querySelector('span')?.classList.remove('font-medium'); activeLink.classList.add('font-semibold');
-  }
-  document.getElementById('nav-menu-top')?.classList.toggle('active-menu', sectionId === 'menu');
-  setParaVoceTabActiveState(sectionId === 'feed');
-  if (sectionId === 'menu' && currentUserData.privateKey) {
-    try { document.getElementById('accessKeyInput').value = NostrTools.nip19.nsecEncode(currentUserData.privateKey); } catch {}
-    applyUserDataToInterface();
-  }
-  if (sectionId === 'feed') renderFeeds();
+    alert('Login realizado com sucesso!');
+  } catch (err) { alert('Erro ao fazer login: ' + err.message); }
 };
 window.openAuthModal = function() {
   const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
-  if (!modal || !content) return;
-  switchAuthTab('login');
-  modal.classList.remove('pointer-events-none', 'opacity-0'); modal.classList.add('opacity-100'); content.classList.remove('translate-y-full');
+  if (modal && content) {
+    modal.classList.remove('pointer-events-none', 'opacity-0'); modal.classList.add('opacity-100'); content.classList.remove('translate-y-full');
+    switchAuthTab('login');
+  }
 };
 window.closeAuthModal = function() {
   stopQrLoginListener();
   const modal = document.getElementById('authModal'), content = document.getElementById('authModalContent');
   if (modal && content) { modal.classList.remove('opacity-100'); modal.classList.add('opacity-0', 'pointer-events-none'); content.classList.add('translate-y-full'); }
 };
-function applyUserDataToInterface() {
-  let displayNick = currentUserData.nickname;
-  if (!displayNick && currentUserData.pubkey) displayNick = '@' + NostrTools.nip19.npubEncode(currentUserData.pubkey).substring(0, 12) + '...';
-  if (!displayNick) displayNick = '@nostr_user';
-  const profileDisp = document.getElementById('profileUsernameDisplay'), postNameEl = document.getElementById('postAuthorName');
-  if (profileDisp) profileDisp.innerText = displayNick;
-  if (postNameEl) postNameEl.innerText = displayNick;
-  if (currentUserData.avatarUrl) setAvatarEverywhere(currentUserData.avatarUrl);
+window.logoutAccount = function() {
+  if (!confirm('Deseja realmente sair da conta?')) return;
+  localStorage.removeItem('nostr_session'); localStorage.removeItem('isLoggedIn');
+  localStorage.removeItem('creatorPrioritize'); localStorage.removeItem('creatorDismiss');
+  prioritizeCreators.clear(); dismissCreators.clear(); followingList.clear();
+  currentUserData = { pubkey: '', privateKey: null, nickname: '@anonimo', avatarUrl: '' };
+  updateProfileAboutDisplay(''); openAuthModal();
+};
+async function loadSessionFromNostr() {
+  const savedSession = localStorage.getItem('nostr_session');
+  if (!savedSession) { updateProfileAboutDisplay(''); return; }
+  try {
+    const data = JSON.parse(savedSession);
+    if (data.privateKeyHex) {
+      currentUserData.privateKey = hexToBytes(data.privateKeyHex);
+      currentUserData.pubkey = NostrTools.getPublicKey(currentUserData.privateKey);
+      currentUserData.nickname = data.nickname || ('@' + NostrTools.nip19.npubEncode(currentUserData.pubkey).substring(0, 12) + '...');
+      currentUserData.avatarUrl = data.avatarUrl || '';
+      applyUserDataToInterface(); updateProfileAboutDisplay(data.about || '');
+      loadUserContactList();
+      loadOwnDeletionsFromRelays().then(() => renderFeeds());
+      loadCreatorPrefsFromNetwork().then(() => renderFeeds());
+      if (pool && currentUserData.pubkey) {
+        fetchProfiles([currentUserData.pubkey]).then(() => {
+          const p = profileCache.get(currentUserData.pubkey);
+          if (p?.name) { currentUserData.nickname = '@' + p.name; applyUserDataToInterface(); }
+          if (p?.picture) { currentUserData.avatarUrl = p.picture; setAvatarEverywhere(p.picture); }
+          updateProfileAboutDisplay(p?.about || data.about || '');
+        });
+      }
+    }
+  } catch (e) { console.error(e); }
 }
+function applyUserDataToInterface() {
+  const nick = currentUserData.nickname;
+  const userDisp = document.getElementById('profileUsernameDisplay'); if (userDisp) userDisp.textContent = nick;
+  const postName = document.getElementById('postAuthorName'); if (postName) postName.textContent = nick;
+  if (currentUserData.avatarUrl) setAvatarEverywhere(currentUserData.avatarUrl);
+  const keyInput = document.getElementById('accessKeyInput');
+  if (keyInput && currentUserData.privateKey) {
+    try { keyInput.value = NostrTools.nip19.nsecEncode(currentUserData.privateKey); } catch { keyInput.value = ''; }
+  }
+}
+window.toggleReadMore = function(btn) {
+  const c = btn.closest('.post-content-container');
+  c.querySelector('.post-text-short').classList.add('hidden');
+  c.querySelector('.post-text-full').classList.remove('hidden'); btn.remove();
+};
+window.removeSelectedFile = function() {
+  selectedFileUrl = null; selectedFileType = null; selectedEmbedDescriptor = null; postMediaUploading = false;
+  const ytInput = document.getElementById('youtubeEmbedInput'); if (ytInput) ytInput.value = '';
+  updateYoutubePreviewUI(null, '');
+};
+window.publishNostrNote = async function() {
+  if (!currentUserData.privateKey) { alert('Faça login primeiro.'); openAuthModal(); return; }
+  if (postMediaUploading) { alert('Aguarde...'); return; }
+  const btn = document.getElementById('publishPostSubmitBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const ytInput = document.getElementById('youtubeEmbedInput');
+    const discussionPrompt = (document.getElementById('discussionPromptInput')?.value || '').trim().slice(0, 300);
+    let activeEmbed = selectedEmbedDescriptor;
+    if (!activeEmbed && ytInput?.value.trim()) {
+      activeEmbed = parseSocialEmbed(ytInput.value.trim());
+      if (!activeEmbed) { alert('Link ou embed inválido. Use YouTube, TikTok, X/Twitter, Instagram, Bluesky ou Reddit.'); if (btn) btn.disabled = false; return; }
+      selectedFileUrl = activeEmbed.embedUrl;
+      selectedFileType = `${activeEmbed.platform}-embed`;
+      selectedEmbedDescriptor = activeEmbed;
+    }
+    const content = activeEmbed ? activeEmbed.originalUrl : '';
+    if (!content && !discussionPrompt) { alert('Cole um link válido ou escreva uma chamada para discussão.'); if (btn) btn.disabled = false; return; }
+    const visTag = VISIBILITY_TAGS[selectedVisibilityTag] ? selectedVisibilityTag : 'publico';
+    const tags = [['t', PAGE_ORIGIN_TAG], ['t', visTag], ['client', 'LorePlay']];
+    if (discussionPrompt) tags.push(['discussion_prompt', discussionPrompt]);
+    if (activeEmbed) {
+      tags.push(['embed', activeEmbed.originalUrl]);
+      tags.push(['url', activeEmbed.originalUrl]);
+      tags.push(['t', activeEmbed.platform]);
+    }
+    const signedEvent = NostrTools.finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags, content }, currentUserData.privateKey);
+    await resilientRelayPublish(signedEvent);
+    await savePostsToCache([signedEvent], 'publish');
+    alert('Publicado com sucesso!');
+    if (document.getElementById('discussionPromptInput')) document.getElementById('discussionPromptInput').value = '';
+    removeSelectedFile(); switchSection('feed'); await fetchNostrFeed({ forceNetwork: true });
+  } catch { alert('Erro ao publicar.'); }
+  finally { if (btn) btn.disabled = false; }
+};
+
+async function fetchNostrFeed(options = {}) {
+  const forceNetwork = !!options.forceNetwork;
+  const feedEl = document.getElementById('feed-para-voce');
+  if (!feedEl) return;
+
+  // 1) Carrega imediatamente do cache local (zero delay de rede na abertura)
+  const cachedPack = await loadPostsFromCache();
+  if (cachedPack.events.length > 0 && (!cachedEvents.length || forceNetwork)) {
+    const eligibleCached = cachedPack.events.filter(ev => isFromThisPage(ev) && !isDeletedEvent(ev));
+    if (eligibleCached.length > 0) {
+      cachedEvents = eligibleCached;
+      oldestTimestamp = Math.min(...cachedEvents.map(e => e.created_at), Math.floor(Date.now() / 1000));
+      renderFeeds();
+      if (cachedPack.isFresh && !forceNetwork && (Date.now() - lastFeedSyncAt) < 120000) {
+        return;
+      }
+    }
+  } else if (!cachedEvents.length) {
+    feedEl.innerHTML = getFeedSkeletonHtml(3);
+  }
+
+  if (!pool) return;
+
+  // 2) Consulta competitiva com timeout, retry e fallback de cache
+  const { events, fromFallbackRetry, healthyCount } = await resilientRelayQuery(
+    { kinds: [1], '#t': [PAGE_ORIGIN_TAG], limit: 35 },
+    { timeoutMs: RELAY_BASE_TIMEOUT_MS, maxRetries: 2 }
+  );
+
+  if (events && events.length > 0) {
+    const validEvents = events.filter(ev => isFromThisPage(ev) && !isDeletedEvent(ev));
+    await savePostsToCache(validEvents, 'network');
+    const mergedMap = new Map(cachedEvents.map(e => [e.id, e]));
+    validEvents.forEach(e => { if (!isDeletedEvent(e)) mergedMap.set(e.id, e); });
+    cachedEvents = Array.from(mergedMap.values()).filter(e => isFromThisPage(e) && !isDeletedEvent(e));
+    if (cachedEvents.length > 0) {
+      oldestTimestamp = Math.min(...cachedEvents.map(e => e.created_at), Math.floor(Date.now() / 1000));
+    }
+    lastFeedSyncAt = Date.now();
+    renderFeeds();
+    if (fromFallbackRetry || healthyCount < RELAYS.length) {
+      renderRelayStatusBanner(
+        document.getElementById('feed-para-voce'),
+        healthyCount === 0
+          ? 'Relays com instabilidade no momento — exibindo posts do cache local.'
+          : `Sincronizado via relays competitivos (${healthyCount}/${RELAYS.length} ativos).`,
+        healthyCount === 0
+      );
+    }
+  } else {
+    // Fallback em caso de delay/erro total de rede
+    const fallbackPack = await loadPostsFromCache();
+    const fallbackValid = fallbackPack.events.filter(ev => isFromThisPage(ev) && !isDeletedEvent(ev));
+    if (fallbackValid.length > 0) {
+      cachedEvents = fallbackValid;
+      oldestTimestamp = Math.min(...cachedEvents.map(e => e.created_at), Math.floor(Date.now() / 1000));
+      renderFeeds();
+      renderRelayStatusBanner(
+        document.getElementById('feed-para-voce'),
+        'Rede Nostr lenta ou indisponível — exibindo posts salvos no cache.',
+        true
+      );
+    } else {
+      feedEl.innerHTML = `<div class="p-8 text-center space-y-3"><div class="text-xs text-gray-500">Sem resposta rápida dos relays Nostr no momento.</div><button type="button" onclick="retryFeedNetworkSync(event)" class="px-4 py-2 bg-secondary text-white text-xs font-semibold rounded-xl">Tentar novamente</button></div>`;
+    }
+  }
+}
+
+async function fetchMoreNostrFeed() {
+  if (!pool || isLoadingMore) return;
+  isLoadingMore = true;
+  const loader = document.getElementById('feed-loading-more');
+  if (loader) loader.classList.remove('hidden');
+  try {
+    const { events } = await resilientRelayQuery(
+      { kinds: [1], '#t': [PAGE_ORIGIN_TAG], until: oldestTimestamp - 1, limit: 25 },
+      { timeoutMs: RELAY_BASE_TIMEOUT_MS, maxRetries: 1 }
+    );
+    if (events?.length) {
+      const validEvents = events.filter(ev => isFromThisPage(ev) && !isDeletedEvent(ev));
+      await savePostsToCache(validEvents, 'pagination');
+      const ids = new Set(cachedEvents.map(e => e.id));
+      let added = false;
+      validEvents.forEach(ev => {
+        if (!ids.has(ev.id)) { cachedEvents.push(ev); ids.add(ev.id); added = true; }
+      });
+      if (added) {
+        oldestTimestamp = Math.min(...cachedEvents.map(e => e.created_at));
+        renderFeeds();
+      }
+    }
+  } finally {
+    isLoadingMore = false;
+    if (loader) loader.classList.add('hidden');
+  }
+}
+
+async function renderFeeds() {
+  const feedEl = document.getElementById('feed-para-voce');
+  if (!feedEl) return;
+  updateParaVoceDropdownUI();
+  const rawSearch = (document.getElementById('feedSearchInput')?.value || '').trim();
+  const clearBtn = document.getElementById('feedSearchClearBtn');
+  if (clearBtn) clearBtn.classList.toggle('hidden', !rawSearch);
+  const searchLower = rawSearch.toLowerCase(), hashtagQuery = normalizeHashtagQuery(rawSearch), hasHashtagQuery = rawSearch.startsWith('#') && hashtagQuery.length > 0;
+  let eligible = cachedEvents.filter(isFeedEligiblePost);
+  const pubkeys = [...new Set(eligible.map(e => e.pubkey))];
+  await fetchProfiles(pubkeys);
+  eligible = eligible.filter(e => !!profileCache.get(e.pubkey)?.name);
+  if (paraVoceSubfeed === 'seguindo') eligible = eligible.filter(e => followingList.has(e.pubkey) || (currentUserData.pubkey && e.pubkey === currentUserData.pubkey));
+  else if (paraVoceSubfeed === 'amigos') eligible = eligible.filter(e => e.pubkey === currentUserData.pubkey || getEventVisibilityTag(e) === 'amigos');
+  else if (paraVoceSubfeed === 'meus-post') eligible = currentUserData.pubkey ? eligible.filter(e => e.pubkey === currentUserData.pubkey) : [];
+  if (mediaFilter === 'media') eligible = eligible.filter(e => { const m = extractMediaAndCleanText(e).mediaHtml; return m.includes('<img') || m.includes('<video') || m.includes('<iframe') || m.includes('twitter-tweet'); });
+  else if (mediaFilter === 'text') eligible = eligible.filter(e => { const m = extractMediaAndCleanText(e).mediaHtml; return !m.includes('<img') && !m.includes('<video') && !m.includes('<iframe') && !m.includes('twitter-tweet'); });
+  if (selectedThemes.length > 0) {
+    eligible = eligible.filter(e => {
+      const tags = extractHashtags(e.content || ''), lowerC = (e.content || '').toLowerCase();
+      return selectedThemes.some(th => (THEME_HASHTAGS[th] || [th]).some(kw => tags.includes(kw.toLowerCase()) || lowerC.includes('#' + kw.toLowerCase()) || lowerC.includes(kw.toLowerCase())));
+    });
+  }
+  if (rawSearch) {
+    eligible = eligible.filter(e => {
+      const p = profileCache.get(e.pubkey) || {}, name = (p.name || '').toLowerCase(), content = (e.content || '').toLowerCase(), tags = extractHashtags(e.content || ''), promptTxt = getDiscussionPromptFromEvent(e).toLowerCase(), interactiveTxt = (getInteractivePayloadFromEvent(e)?.title || '').toLowerCase();
+      if (hasHashtagQuery) return tags.includes(hashtagQuery) || content.includes('#' + hashtagQuery);
+      return content.includes(searchLower) || name.includes(searchLower) || promptTxt.includes(searchLower) || interactiveTxt.includes(searchLower) || tags.some(t => t.includes(searchLower));
+    });
+  }
+  await fetchEmojiReactionsForPosts(eligible.map(e => e.id));
+  const nonDismissed = eligible.filter(e => !dismissCreators.has(e.pubkey)), dismissed = eligible.filter(e => dismissCreators.has(e.pubkey));
+  const sortList = (list) => [...list].sort((a, b) => {
+    const pa = prioritizeCreators.has(a.pubkey) ? 1 : 0, pb = prioritizeCreators.has(b.pubkey) ? 1 : 0;
+    if (pb !== pa) return pb - pa;
+    if (feedSort === 'top') { const d = getPostEngagement(b) - getPostEngagement(a); return d !== 0 ? d : b.created_at - a.created_at; }
+    return b.created_at - a.created_at;
+  });
+  const ordered = [...sortList(nonDismissed), ...sortList(dismissed)];
+  if (!ordered.length) {
+    feedEl.innerHTML = `<div class="p-8 text-center text-xs text-gray-500">Nenhuma publicação encontrada.</div>`;
+    return;
+  }
+  let html = ''; let postCount = 0; partnerCursor = 0;
+  for (const ev of ordered) {
+    const p = profileCache.get(ev.pubkey) || { name: ev.pubkey.substring(0, 10) };
+    html += buildFbPostHtml(ev, p);
+    postCount += 1;
+    if (postCount % PARTNER_EVERY === 0) { const ad = nextPartnerCampaign(); if (ad) html += buildPartnerPostHtml(ad); }
+  }
+  feedEl.innerHTML = html;
+  if (safeMode) setTimeout(() => scanAndClassifyImages(), 400);
+}
+
+window.switchSection = function(sectionId) {
+  closeAllPostMenus(); closeEmojiReactionPopup(); closeParaVoceDropdown(); closePostDiscussionModal(); closeInteractiveAppModal();
+  const isDesktop = window.innerWidth >= 768;
+  const effectiveSection = (isDesktop && sectionId === 'postar') ? 'feed' : sectionId;
+  document.querySelectorAll('.content-section').forEach(s => s.classList.add('hidden'));
+  const target = document.getElementById(`section-${effectiveSection}`);
+  if (target) target.classList.remove('hidden');
+  document.getElementById('section-postar')?.classList.toggle('md-desktop-show', effectiveSection === 'feed');
+  syncRestrictedModeCardVisibility(effectiveSection);
+  document.querySelectorAll('.nav-link').forEach(a => {
+    a.classList.remove('text-secondary', 'font-semibold'); a.classList.add('text-gray-700');
+    a.querySelector('i')?.classList.remove('text-secondary');
+  });
+  const activeNav = document.getElementById(`nav-${effectiveSection}`);
+  if (activeNav) {
+    activeNav.classList.remove('text-gray-700'); activeNav.classList.add('text-secondary', 'font-semibold');
+    activeNav.querySelector('i')?.classList.add('text-secondary');
+  }
+  const menuTopBtn = document.getElementById('nav-menu-top');
+  if (menuTopBtn) {
+    const isMenuActive = effectiveSection === 'menu';
+    menuTopBtn.classList.toggle('active-menu', isMenuActive);
+    menuTopBtn.classList.toggle('text-secondary', isMenuActive);
+    menuTopBtn.classList.toggle('text-gray-400', !isMenuActive);
+  }
+  if (effectiveSection === 'feed') {
+    document.getElementById('feed-para-voce')?.classList.remove('hidden');
+    setParaVoceTabActiveState(true);
+    if (cachedEvents.length > 0) renderFeeds();
+    fetchNostrFeed();
+  } else setParaVoceTabActiveState(false);
+};
+async function loadUserContactList() {
+  if (!pool || !currentUserData.pubkey) return;
+  try {
+    const { events } = await resilientRelayQuery({ kinds: [3], authors: [currentUserData.pubkey], limit: 5 }, { timeoutMs: 2500, maxRetries: 1 });
+    if (events?.length) {
+      events.sort((a, b) => b.created_at - a.created_at);
+      followingList = new Set(events[0].tags.filter(t => t[0] === 'p' && t[1]).map(t => t[1]));
+      if (cachedEvents.length > 0) renderFeeds();
+    }
+  } catch (e) { console.error(e); }
+}
+window.toggleFollowUser = async function(targetPubkey) {
+  if (!currentUserData.privateKey) { alert('Faça login primeiro.'); openAuthModal(); return; }
+  if (!targetPubkey || targetPubkey === currentUserData.pubkey) return;
+  const isCurrentlyFollowing = followingList.has(targetPubkey);
+  if (isCurrentlyFollowing) followingList.delete(targetPubkey); else followingList.add(targetPubkey);
+  const btn = document.getElementById(`followBtn-${targetPubkey}`);
+  if (btn) {
+    btn.className = `mt-3 px-5 py-2 rounded-xl text-xs font-semibold transition ${!isCurrentlyFollowing ? 'bg-gray-100 text-gray-700 border border-gray-200' : 'bg-secondary text-white'}`;
+    btn.innerHTML = `<i class="fa-solid ${!isCurrentlyFollowing ? 'fa-user-check' : 'fa-user-plus'} mr-1"></i>${!isCurrentlyFollowing ? 'Seguindo' : 'Seguir'}`;
+  }
+  document.querySelectorAll(`[data-follow-btn="${targetPubkey}"]`).forEach(b => {
+    b.classList.toggle('following', !isCurrentlyFollowing);
+    b.textContent = !isCurrentlyFollowing ? 'Seguindo' : 'Seguir';
+  });
+  try {
+    const tags = [...followingList].map(pk => ['p', pk]); tags.push(['client', 'LorePlay']);
+    const signedEvent = NostrTools.finalizeEvent({ kind: 3, created_at: Math.floor(Date.now() / 1000), tags, content: '' }, currentUserData.privateKey);
+    await resilientRelayPublish(signedEvent);
+    if (cachedEvents.length > 0) renderFeeds();
+  } catch (e) {
+    console.error(e);
+    if (isCurrentlyFollowing) followingList.add(targetPubkey); else followingList.delete(targetPubkey);
+    alert('Erro ao atualizar seguindo.');
+  }
+};
 </script>
 </body>
 </html>
