@@ -160,7 +160,7 @@
                                         </span>
                                         <span id="card-sync-status" class="text-blueviolet font-mono font-bold text-[10px] flex items-center gap-1">
                                             <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                            Sincronizando
+                                            Buscando na rede...
                                         </span>
                                     </div>
                                     <div class="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
@@ -251,7 +251,7 @@
                         </div>
                     </div>
 
-                    <!-- Seletor Rápido de Canais (Preenchido com dados do Nostr / Central da conta) -->
+                    <!-- Seletor Rápido de Canais (Preenchido diretamente da rede Nostr) -->
                     <div id="channels-list" class="flex space-x-2 overflow-x-auto pb-1 scrollbar-none"></div>
 
                     <!-- Ações Rápidas -->
@@ -379,7 +379,6 @@
         import * as nip04 from 'https://esm.sh/nostr-tools@2.10.4/nip04';
 
         const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band', 'wss://relay.primal.net'];
-        const BRANCHES_KEY = 'nostr_identity_tree';
         const ACTIVE_BRANCH_KEY = 'nostr_active_branch_id';
         const PRIVACY_KEY = 'nostr_privacy_prefs';
         const SHARED_PERSON_FIELDS = ['about','website','number','email','fullname','age','gender','nationality','status','tiktok','facebook','instagram','linkedin'];
@@ -390,8 +389,9 @@
             pubkeyHex: '',
             npub: '',
             privateKey: null,
+            meta: {},
             branches: [],
-            activeBranchId: 'root',
+            activeBranchId: localStorage.getItem(ACTIVE_BRANCH_KEY) || 'root',
             person: {},
             channels: [],
             selectedChannelId: 'npub'
@@ -442,22 +442,6 @@
             return out;
         }
 
-        function getLocalBranches(pubkey) {
-            try {
-                const store = JSON.parse(localStorage.getItem(BRANCHES_KEY) || '{}');
-                const arr = store[normalizePubkey(pubkey)];
-                return Array.isArray(arr) ? arr : [];
-            } catch { return []; }
-        }
-
-        function saveLocalBranches(pubkey, branches) {
-            try {
-                const store = JSON.parse(localStorage.getItem(BRANCHES_KEY) || '{}');
-                store[normalizePubkey(pubkey)] = branches;
-                localStorage.setItem(BRANCHES_KEY, JSON.stringify(store));
-            } catch {}
-        }
-
         function buildChannels(person, npub, username) {
             const list = [];
             if (npub) {
@@ -471,7 +455,7 @@
                     link: `https://njump.me/${npub}`
                 });
             }
-            const email = person.email || (getPrivacyPrefs().showEmail ? getSession().loginEmail : '') || '';
+            const email = person.email || (getPrivacyPrefs().showEmail ? state.meta.login_email : '') || '';
             if (email) {
                 list.push({
                     id: 'email',
@@ -632,23 +616,22 @@
         }
 
         function renderAll() {
-            const session = getSession();
             const branches = state.branches.length ? state.branches : [{
                 id: 'root',
                 label: 'Principal',
-                username: (session.nickname || 'usuario').replace(/^@/, ''),
-                category: 'Perfil pessoal',
-                avatarUrl: session.avatarUrl || '',
-                coverUrl: ''
+                username: (state.meta.name || state.meta.display_name || 'usuario').replace(/^@/, ''),
+                category: 'Nostr ID',
+                avatarUrl: state.meta.picture || '',
+                coverUrl: state.meta.banner || ''
             }];
 
             const activeBranch = branches.find(b => b.id === state.activeBranchId) || branches[0];
-            const username = (activeBranch.username || session.nickname || 'usuario').replace(/^@/, '');
-            const displayName = state.person.fullname || username;
+            const username = (activeBranch.username || state.meta.name || state.meta.display_name || 'usuario').replace(/^@/, '');
+            const displayName = state.person.fullname || state.meta.display_name || username;
             const branchLabel = activeBranch.label || 'Principal';
             const category = activeBranch.category || 'Nostr ID';
-            const avatarUrl = activeBranch.avatarUrl || session.avatarUrl || '';
-            const coverUrl = activeBranch.coverUrl || '';
+            const avatarUrl = activeBranch.avatarUrl || state.meta.picture || '';
+            const coverUrl = activeBranch.coverUrl || state.meta.banner || '';
 
             // Card front
             document.getElementById('card-display-name').textContent = displayName;
@@ -703,7 +686,7 @@
                     <span class="text-slate-500 font-medium flex items-center gap-2"><i class="fa-solid ${escapeHtml(r.icon)} text-blueviolet w-3.5 text-center"></i>${escapeHtml(r.label)}</span>
                     <span class="font-bold text-slate-800">${escapeHtml(r.val)}</span>
                   </div>`).join('')
-                : `<div class="text-[11px] text-slate-400">Informações extras não preenchidas.</div>`;
+                : `<div class="text-[11px] text-slate-400">Informações extras não preenchidas na rede.</div>`;
 
             state.channels = buildChannels(state.person, state.npub, username);
             renderBranchPills();
@@ -818,7 +801,7 @@
 
         window.downloadVCard = function() {
             const activeBranch = state.branches.find(b => b.id === state.activeBranchId) || state.branches[0] || {};
-            const username = (activeBranch.username || getSession().nickname || 'usuario').replace(/^@/, '');
+            const username = (activeBranch.username || state.meta.name || state.meta.display_name || 'usuario').replace(/^@/, '');
             const fn = state.person.fullname || username;
             const lines = [
                 'BEGIN:VCARD',
@@ -855,28 +838,29 @@
                 try { state.privateKey = hexToBytes(session.privateKeyHex); } catch {}
             }
 
-            state.branches = getLocalBranches(pk);
-            state.activeBranchId = localStorage.getItem(ACTIVE_BRANCH_KEY) || state.branches[0]?.id || 'root';
-            state.person = pickSharedPerson(state.branches[0] || {});
-            renderAll();
-
             const syncBadge = document.getElementById('card-sync-status');
             if (!pk) {
                 syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem sessão';
+                renderAll();
                 return;
             }
 
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [0], authors: [pk], limit: 4 });
+                const events = await pool.querySync(RELAYS, { kinds: [0], authors: [pk], limit: 5 });
                 if (events && events.length) {
                     events.sort((a, b) => b.created_at - a.created_at);
                     const meta = JSON.parse(events[0].content || '{}');
+                    state.meta = meta;
 
                     if (Array.isArray(meta.identity_tree) && meta.identity_tree.length) {
                         state.branches = meta.identity_tree;
-                        saveLocalBranches(pk, state.branches);
-                        if (meta.active_branch_id && state.branches.some(b => b.id === meta.active_branch_id)) {
+                        const savedActive = localStorage.getItem(ACTIVE_BRANCH_KEY);
+                        if (savedActive && state.branches.some(b => b.id === savedActive)) {
+                            state.activeBranchId = savedActive;
+                        } else if (meta.active_branch_id && state.branches.some(b => b.id === meta.active_branch_id)) {
                             state.activeBranchId = meta.active_branch_id;
+                        } else {
+                            state.activeBranchId = state.branches[0].id;
                         }
                     }
 
@@ -898,17 +882,16 @@
                         linkedin: meta.linkedin ?? rootOrActive.linkedin ?? ''
                     });
 
-                    if (state.branches.length) {
-                        state.branches = state.branches.map(b => ({ ...b, ...state.person }));
-                        saveLocalBranches(pk, state.branches);
-                    }
-
                     renderAll();
+                    syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Nostr Sync';
+                } else {
+                    renderAll();
+                    syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem evento kind:0';
                 }
-                syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Nostr Sync';
             } catch (e) {
                 console.warn('Erro ao buscar perfil Nostr:', e);
-                syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>Local';
+                renderAll();
+                syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Erro nos relays';
             }
         }
 
