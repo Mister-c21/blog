@@ -160,7 +160,7 @@
                                         </span>
                                         <span id="card-sync-status" class="text-blueviolet font-mono font-bold text-[10px] flex items-center gap-1">
                                             <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                            Buscando na rede...
+                                            Autenticando...
                                         </span>
                                     </div>
                                     <div class="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
@@ -339,7 +339,7 @@
         </div>
     </div>
 
-    <!-- MODAL ENVIAR DM NOSTR (NIP-04) -->
+    <!-- MODAL ENVIAR DM NOSTR (NIP-04 / NIP-07) -->
     <div id="dm-modal" class="fixed inset-0 z-[60] bg-slate-900/40 backdrop-blur-sm hidden flex items-center justify-center p-4 transition-all duration-300">
         <div class="bg-white/95 backdrop-blur-xl border border-white rounded-3xl p-5 w-full max-w-sm shadow-2xl flex flex-col space-y-4">
             <div class="flex items-center justify-between pb-3 border-b border-slate-200/70">
@@ -386,6 +386,8 @@
         const pool = new NostrTools.SimplePool();
 
         let state = {
+            sessionActive: false,
+            authMethod: 'none', // 'privateKey' | 'nip07' | 'pubkeyOnly' | 'none'
             pubkeyHex: '',
             npub: '',
             privateKey: null,
@@ -426,7 +428,89 @@
         }
 
         function getSession() {
-            try { return JSON.parse(localStorage.getItem('nostr_session') || '{}'); } catch { return {}; }
+            try {
+                const raw = localStorage.getItem('nostr_session');
+                return raw ? JSON.parse(raw) : null;
+            } catch {
+                return null;
+            }
+        }
+
+        async function authenticateSessionUser() {
+            const session = getSession();
+            const isLoggedInFlag = localStorage.getItem('isLoggedIn');
+
+            // 1. Tenta autenticar via sessão salva no navegador (privateKeyHex ou pubkey)
+            if (session && (isLoggedInFlag === 'true' || session.pubkey || session.privateKeyHex)) {
+                let priv = null;
+                let pkHex = '';
+
+                if (session.privateKeyHex) {
+                    try {
+                        priv = hexToBytes(String(session.privateKeyHex).trim().replace(/^0x/, ''));
+                        pkHex = normalizePubkey(NostrTools.getPublicKey(priv));
+                        state.authMethod = 'privateKey';
+                    } catch (e) {
+                        console.warn('Chave privada na sessão inválida:', e);
+                    }
+                }
+
+                if (!pkHex && session.pubkey) {
+                    pkHex = normalizePubkey(session.pubkey);
+                    if (pkHex) state.authMethod = 'pubkeyOnly';
+                }
+
+                if (pkHex) {
+                    state.sessionActive = true;
+                    state.pubkeyHex = pkHex;
+                    state.privateKey = priv;
+                    try { state.npub = NostrTools.nip19.npubEncode(pkHex); } catch { state.npub = pkHex; }
+                    return true;
+                }
+            }
+
+            // 2. Fallback para extensão NIP-07 (window.nostr) caso exista no navegador
+            if (typeof window !== 'undefined' && window.nostr && typeof window.nostr.getPublicKey === 'function') {
+                try {
+                    const extPk = await window.nostr.getPublicKey();
+                    const pkHex = normalizePubkey(extPk);
+                    if (pkHex) {
+                        state.sessionActive = true;
+                        state.pubkeyHex = pkHex;
+                        state.privateKey = null;
+                        state.authMethod = 'nip07';
+                        try { state.npub = NostrTools.nip19.npubEncode(pkHex); } catch { state.npub = pkHex; }
+                        return true;
+                    }
+                } catch {}
+            }
+
+            state.sessionActive = false;
+            state.pubkeyHex = '';
+            state.npub = '';
+            state.privateKey = null;
+            state.authMethod = 'none';
+            return false;
+        }
+
+        async function signNostrEvent(unsignedEvent) {
+            if (state.privateKey) {
+                return NostrTools.finalizeEvent(unsignedEvent, state.privateKey);
+            }
+            if (state.authMethod === 'nip07' && window.nostr && typeof window.nostr.signEvent === 'function') {
+                return await window.nostr.signEvent(unsignedEvent);
+            }
+            throw new Error('Autenticação com chave privada ou extensão NIP-07 não disponível na sessão.');
+        }
+
+        async function encryptNip04Message(recipientPubkeyHex, plaintext) {
+            if (state.privateKey) {
+                return await nip04.encrypt(state.privateKey, recipientPubkeyHex, plaintext);
+            }
+            if (state.authMethod === 'nip07' && window.nostr?.nip04?.encrypt) {
+                return await window.nostr.nip04.encrypt(recipientPubkeyHex, plaintext);
+            }
+            throw new Error('Criptografia NIP-04 requer chave privada na sessão ou extensão NIP-07.');
         }
 
         function getPrivacyPrefs() {
@@ -616,29 +700,42 @@
         }
 
         function renderAll() {
+            if (!state.sessionActive) {
+                document.getElementById('card-display-name').textContent = 'SESSÃO NÃO AUTENTICADA';
+                document.getElementById('card-display-handle').textContent = 'Entre na conta Nostr no navegador';
+                document.getElementById('card-npub-badge').textContent = 'Sem sessão ativa';
+                document.getElementById('perfil-display-name').textContent = 'Sessão não encontrada';
+                document.getElementById('perfil-handle-sub').textContent = 'Autentique sua conta Nostr';
+                document.getElementById('perfil-about-text').textContent = 'Nenhuma conta autenticada na sessão do navegador.';
+                document.getElementById('perfil-details-list').innerHTML = '';
+                document.getElementById('branch-pills-bar').innerHTML = '';
+                state.channels = [];
+                renderChannels();
+                return;
+            }
+
             const branches = state.branches.length ? state.branches : [{
                 id: 'root',
                 label: 'Principal',
-                username: (state.meta.name || state.meta.display_name || 'usuario').replace(/^@/, ''),
+                username: (state.meta.name || state.meta.display_name || getSession()?.nickname || 'usuario').replace(/^@/, ''),
                 category: 'Nostr ID',
                 avatarUrl: state.meta.picture || '',
                 coverUrl: state.meta.banner || ''
             }];
 
             const activeBranch = branches.find(b => b.id === state.activeBranchId) || branches[0];
-            const username = (activeBranch.username || state.meta.name || state.meta.display_name || 'usuario').replace(/^@/, '');
+            const username = (activeBranch.username || state.meta.name || state.meta.display_name || getSession()?.nickname || 'usuario').replace(/^@/, '');
             const displayName = state.person.fullname || state.meta.display_name || username;
             const branchLabel = activeBranch.label || 'Principal';
             const category = activeBranch.category || 'Nostr ID';
             const avatarUrl = activeBranch.avatarUrl || state.meta.picture || '';
             const coverUrl = activeBranch.coverUrl || state.meta.banner || '';
 
-            // Card front
             document.getElementById('card-display-name').textContent = displayName;
             document.getElementById('card-display-handle').textContent = `@${username} • LoreSpace`;
             document.getElementById('card-branch-label').textContent = branchLabel;
             document.getElementById('card-category-badge').textContent = category;
-            document.getElementById('card-npub-badge').textContent = state.npub || 'Sem npub';
+            document.getElementById('card-npub-badge').textContent = state.npub || state.pubkeyHex;
 
             const cardAvImg = document.getElementById('card-avatar-img');
             const cardAvFb = document.getElementById('card-avatar-fallback');
@@ -660,8 +757,8 @@
                 coverBg.classList.add('hidden');
             }
 
-            // Painel lateral
-            document.getElementById('panel-branch-subtitle').textContent = `${branchLabel} • @${username}`;
+            const authTag = state.authMethod === 'privateKey' ? 'Chave assinada' : (state.authMethod === 'nip07' ? 'NIP-07' : 'Sessão');
+            document.getElementById('panel-branch-subtitle').textContent = `${branchLabel} • @${username} (${authTag})`;
             document.getElementById('perfil-display-name').textContent = displayName;
             document.getElementById('perfil-handle-sub').textContent = `@${username}${state.npub ? ' • ' + state.npub.slice(0, 14) + '…' : ''}`;
             document.getElementById('perfil-about-text').textContent = state.person.about || 'Sem descrição cadastrada no perfil.';
@@ -739,6 +836,10 @@
         };
 
         window.openQrModal = function() {
+            if (!state.sessionActive) {
+                showToast('Sessão Nostr não autenticada.');
+                return;
+            }
             const qrVal = state.npub || state.person.website || 'https://lorespace.com.br';
             document.getElementById('qr-caption-text').textContent = qrVal;
             const canvas = document.getElementById('contact-qr-canvas');
@@ -753,14 +854,15 @@
         };
 
         window.openDmModal = function() {
-            if (!state.pubkeyHex) {
-                showToast('Nenhuma chave Nostr (pubkey) encontrada.');
+            if (!state.sessionActive || !state.pubkeyHex) {
+                showToast('Autentique sua conta Nostr na sessão.');
                 return;
             }
+            const canSign = Boolean(state.privateKey || state.authMethod === 'nip07');
             document.getElementById('dm-target-label').textContent = state.npub ? `${state.npub.slice(0, 18)}…` : state.pubkeyHex.slice(0, 16) + '…';
-            document.getElementById('dm-status-msg').textContent = state.privateKey
-                ? 'Assinatura com sua chave privada ativa.'
-                : 'Aviso: sem chave privada na sessão para assinar o envio.';
+            document.getElementById('dm-status-msg').textContent = canSign
+                ? `Autenticado via ${state.authMethod === 'privateKey' ? 'chave privada da sessão' : 'extensão NIP-07'}.`
+                : 'Sessão somente leitura: sem chave privada ou extensão NIP-07 para assinar.';
             document.getElementById('dm-modal').classList.remove('hidden');
         };
 
@@ -776,32 +878,38 @@
                 showToast('Digite uma mensagem.');
                 return;
             }
-            if (!state.privateKey || !state.pubkeyHex) {
-                statusEl.textContent = 'Chave privada não disponível nesta sessão.';
+            if (!state.sessionActive || !state.pubkeyHex) {
+                statusEl.textContent = 'Sessão Nostr não autenticada.';
                 return;
             }
             try {
-                statusEl.textContent = 'Criptografando e enviando aos relays…';
-                const cipher = await nip04.encrypt(state.privateKey, state.pubkeyHex, text);
-                const event = NostrTools.finalizeEvent({
+                statusEl.textContent = 'Criptografando e assinando na sessão Nostr…';
+                const cipher = await encryptNip04Message(state.pubkeyHex, text);
+                const unsignedEvent = {
                     kind: 4,
+                    pubkey: state.pubkeyHex,
                     created_at: Math.floor(Date.now() / 1000),
                     tags: [['p', state.pubkeyHex]],
                     content: cipher
-                }, state.privateKey);
-                await Promise.any(pool.publish(RELAYS, event));
+                };
+                const signedEvent = await signNostrEvent(unsignedEvent);
+                await Promise.any(pool.publish(RELAYS, signedEvent));
                 input.value = '';
-                showToast('DM enviada na rede Nostr!');
+                showToast('DM assinada e enviada na rede Nostr!');
                 closeDmModal();
             } catch (err) {
                 console.error(err);
-                statusEl.textContent = 'Falha ao publicar nos relays.';
+                statusEl.textContent = err?.message || 'Falha ao autenticar ou publicar nos relays.';
             }
         };
 
         window.downloadVCard = function() {
+            if (!state.sessionActive) {
+                showToast('Sessão Nostr não autenticada.');
+                return;
+            }
             const activeBranch = state.branches.find(b => b.id === state.activeBranchId) || state.branches[0] || {};
-            const username = (activeBranch.username || state.meta.name || state.meta.display_name || 'usuario').replace(/^@/, '');
+            const username = (activeBranch.username || state.meta.name || state.meta.display_name || getSession()?.nickname || 'usuario').replace(/^@/, '');
             const fn = state.person.fullname || username;
             const lines = [
                 'BEGIN:VCARD',
@@ -828,25 +936,19 @@
         };
 
         async function loadNostrProfileAndTree() {
-            const session = getSession();
-            const pk = normalizePubkey(session.pubkey);
-            state.pubkeyHex = pk;
-            if (pk) {
-                try { state.npub = NostrTools.nip19.npubEncode(pk); } catch { state.npub = pk; }
-            }
-            if (session.privateKeyHex) {
-                try { state.privateKey = hexToBytes(session.privateKeyHex); } catch {}
-            }
-
             const syncBadge = document.getElementById('card-sync-status');
-            if (!pk) {
-                syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem sessão';
+            const authenticated = await authenticateSessionUser();
+
+            if (!authenticated || !state.pubkeyHex) {
+                syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem autenticação';
                 renderAll();
                 return;
             }
 
+            renderAll();
+
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [0], authors: [pk], limit: 5 });
+                const events = await pool.querySync(RELAYS, { kinds: [0], authors: [state.pubkeyHex], limit: 5 });
                 if (events && events.length) {
                     events.sort((a, b) => b.created_at - a.created_at);
                     const meta = JSON.parse(events[0].content || '{}');
@@ -883,7 +985,7 @@
                     });
 
                     renderAll();
-                    syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Nostr Sync';
+                    syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Autenticado Nostr';
                 } else {
                     renderAll();
                     syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem evento kind:0';
