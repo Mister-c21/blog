@@ -222,10 +222,8 @@
                     </div>
                 </div>
 
-                <!-- SELETOR DE PÁGINAS / RAMOS DA ÁRVORE NOSTR -->
                 <div id="branch-pills-bar" class="flex items-center gap-1.5 overflow-x-auto pt-3 pb-1 scrollbar-none"></div>
 
-                <!-- ABAS -->
                 <div class="flex justify-center mt-3">
                     <div class="bg-slate-200/75 p-1 rounded-2xl flex items-center space-x-1 w-full max-w-[270px] border border-white/70 relative">
                         <button id="tab-canais-btn" onclick="switchTab('canais')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold bg-gradient-to-r from-blueviolet to-blueviolet-deep text-white shadow-sm transition-all duration-200 z-10 cursor-pointer">Contatos</button>
@@ -233,7 +231,6 @@
                     </div>
                 </div>
 
-                <!-- ABA 1: CONTATOS & REDES -->
                 <div id="content-canais" class="panel-tab-content active-tab flex-col mt-4 space-y-3.5">
                     <div class="bg-white/85 border border-white p-4 rounded-2xl shadow-2xs space-y-2">
                         <div class="flex items-center justify-between">
@@ -251,10 +248,8 @@
                         </div>
                     </div>
 
-                    <!-- Seletor Rápido de Canais (Preenchido diretamente da rede Nostr) -->
                     <div id="channels-list" class="flex space-x-2 overflow-x-auto pb-1 scrollbar-none"></div>
 
-                    <!-- Ações Rápidas -->
                     <div class="space-y-2 pt-0.5">
                         <button onclick="openQrModal()" class="w-full bg-white/85 hover:bg-white border border-white p-3 rounded-2xl shadow-2xs flex items-center justify-between group transition-all cursor-pointer active:scale-[0.99]">
                             <div class="flex items-center space-x-3">
@@ -289,7 +284,6 @@
                     </div>
                 </div>
 
-                <!-- ABA 2: PERFIL & INFORMAÇÕES DA ÁRVORE NOSTR -->
                 <div id="content-perfil" class="panel-tab-content hidden-tab flex-col mt-4 space-y-3.5">
                     <div class="bg-white/85 border border-white p-4 rounded-2xl shadow-2xs space-y-3">
                         <div class="flex items-center space-x-3 pb-3 border-b border-slate-200/70">
@@ -381,13 +375,13 @@
         const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band', 'wss://relay.primal.net'];
         const ACTIVE_BRANCH_KEY = 'nostr_active_branch_id';
         const PRIVACY_KEY = 'nostr_privacy_prefs';
-        const SHARED_PERSON_FIELDS = ['about','website','number','email','fullname','age','gender','nationality','status','tiktok','facebook','instagram','linkedin'];
+        const SHARED_PERSON_FIELDS = ['about','website','number','email','fullname','age','gender','nationality','status','tiktok','facebook','instagram','linkedin','nip05','lud16','lud06'];
 
         const pool = new NostrTools.SimplePool();
 
         let state = {
             sessionActive: false,
-            authMethod: 'none', // 'privateKey' | 'nip07' | 'pubkeyOnly' | 'none'
+            authMethod: 'none',
             pubkeyHex: '',
             npub: '',
             privateKey: null,
@@ -440,7 +434,6 @@
             const session = getSession();
             const isLoggedInFlag = localStorage.getItem('isLoggedIn');
 
-            // 1. Tenta autenticar via sessão salva no navegador (privateKeyHex ou pubkey)
             if (session && (isLoggedInFlag === 'true' || session.pubkey || session.privateKeyHex)) {
                 let priv = null;
                 let pkHex = '';
@@ -469,7 +462,6 @@
                 }
             }
 
-            // 2. Fallback para extensão NIP-07 (window.nostr) caso exista no navegador
             if (typeof window !== 'undefined' && window.nostr && typeof window.nostr.getPublicKey === 'function') {
                 try {
                     const extPk = await window.nostr.getPublicKey();
@@ -526,6 +518,91 @@
             return out;
         }
 
+        function personFromNostrMeta(meta = {}) {
+            const username = String(meta.name || meta.display_name || meta.username || '').replace(/^@/, '');
+            const fullname = meta.display_name || meta.displayName || meta.name || username || '';
+
+            const number = meta.number || meta.phone || meta.telephone || meta.whatsapp || meta.lorespace_number || '';
+            const email = meta.email || meta.lorespace_email || meta.login_email || '';
+
+            const normalizeSocial = (val, base) => {
+                if (!val) return '';
+                const s = String(val).trim();
+                if (!s) return '';
+                if (/^https?:\/\//i.test(s)) return s;
+                if (s.startsWith('@')) return base + s.slice(1);
+                if (s.includes('.')) return s.startsWith('http') ? s : 'https://' + s;
+                return base + s.replace(/^\/+/, '');
+            };
+
+            return pickSharedPerson({
+                about: meta.about || '',
+                website: meta.website || '',
+                number,
+                email,
+                fullname,
+                age: meta.age || meta.lorespace_age || (meta.birthday?.year ? String(new Date().getFullYear() - Number(meta.birthday.year)) : ''),
+                gender: meta.gender || '',
+                nationality: meta.nationality || meta.location || '',
+                status: meta.status || '',
+                tiktok: normalizeSocial(meta.tiktok, 'https://www.tiktok.com/@'),
+                facebook: normalizeSocial(meta.facebook, 'https://facebook.com/'),
+                instagram: normalizeSocial(meta.instagram, 'https://instagram.com/'),
+                linkedin: normalizeSocial(meta.linkedin, 'https://www.linkedin.com/in/'),
+                nip05: meta.nip05 || '',
+                lud16: meta.lud16 || '',
+                lud06: meta.lud06 || ''
+            });
+        }
+
+        function branchesFromNostrMeta(meta = {}) {
+            if (Array.isArray(meta.identity_tree) && meta.identity_tree.length) {
+                return meta.identity_tree.map((b, i) => ({
+                    id: b.id || `branch_${i}`,
+                    label: b.label || b.username || b.name || `Página ${i + 1}`,
+                    username: String(b.username || b.name || meta.name || 'usuario').replace(/^@/, ''),
+                    category: b.category || 'Nostr ID',
+                    avatarUrl: b.avatarUrl || b.picture || meta.picture || '',
+                    coverUrl: b.coverUrl || b.banner || meta.banner || '',
+                    about: b.about || meta.about || '',
+                    website: b.website || meta.website || '',
+                    number: b.number || '',
+                    email: b.email || '',
+                    fullname: b.fullname || b.display_name || '',
+                    age: b.age || '',
+                    gender: b.gender || '',
+                    nationality: b.nationality || '',
+                    status: b.status || '',
+                    tiktok: b.tiktok || '',
+                    facebook: b.facebook || '',
+                    instagram: b.instagram || '',
+                    linkedin: b.linkedin || ''
+                }));
+            }
+            const username = String(meta.name || meta.display_name || meta.username || 'usuario').replace(/^@/, '');
+            return [{
+                id: 'root',
+                label: 'Principal',
+                username,
+                category: meta.nip05 ? 'NIP-05' : 'Nostr ID',
+                avatarUrl: meta.picture || '',
+                coverUrl: meta.banner || '',
+                about: meta.about || '',
+                website: meta.website || '',
+                number: meta.number || meta.phone || '',
+                email: meta.email || '',
+                fullname: meta.display_name || meta.name || username,
+                age: meta.age || '',
+                gender: meta.gender || '',
+                nationality: meta.nationality || meta.location || '',
+                status: meta.status || '',
+                tiktok: meta.tiktok || '',
+                facebook: meta.facebook || '',
+                instagram: meta.instagram || '',
+                linkedin: meta.linkedin || ''
+            }];
+        }
+
         function buildChannels(person, npub, username) {
             const list = [];
             if (npub) {
@@ -539,16 +616,38 @@
                     link: `https://njump.me/${npub}`
                 });
             }
-            const email = person.email || (getPrivacyPrefs().showEmail ? state.meta.login_email : '') || '';
-            if (email) {
+            if (person.nip05) {
+                list.push({
+                    id: 'nip05',
+                    label: 'NIP-05',
+                    shortLabel: 'NIP-05',
+                    icon: 'fa-solid fa-at',
+                    iconColor: 'text-blueviolet',
+                    value: person.nip05,
+                    link: person.nip05.includes('@') ? `https://\( {person.nip05.split('@')[1]}/.well-known/nostr.json?name= \){encodeURIComponent(person.nip05.split('@')[0])}` : '#'
+                });
+            }
+            if (person.lud16 || person.lud06) {
+                const ln = person.lud16 || person.lud06;
+                list.push({
+                    id: 'lightning',
+                    label: 'Lightning',
+                    shortLabel: 'Zap',
+                    icon: 'fa-solid fa-bolt',
+                    iconColor: 'text-amber-500',
+                    value: ln,
+                    link: person.lud16 ? `lightning:${person.lud16}` : '#'
+                });
+            }
+            if (person.email) {
                 list.push({
                     id: 'email',
                     label: 'E-mail',
                     shortLabel: 'E-mail',
                     icon: 'fa-regular fa-envelope',
                     iconColor: 'text-blueviolet',
-                    value: email,
-                    link: `mailto:${email}`
+                    value: person.email,
+                    link: `mailto:${person.email}`
                 });
             }
             if (person.number) {
@@ -564,6 +663,7 @@
                 });
             }
             if (person.website) {
+                const web = /^https?:\/\//i.test(person.website) ? person.website : `https://${person.website}`;
                 list.push({
                     id: 'website',
                     label: 'Site / Portfólio',
@@ -571,7 +671,7 @@
                     icon: 'fa-solid fa-globe',
                     iconColor: 'text-sky-600',
                     value: person.website,
-                    link: person.website
+                    link: web
                 });
             }
             if (person.instagram) {
@@ -642,7 +742,7 @@
             bar.innerHTML = state.branches.map(b => {
                 const isActive = b.id === state.activeBranchId;
                 const title = b.label || b.username || 'Página';
-                return `<button type="button" data-branch-id="${escapeHtml(b.id)}" class="px-3 py-1 rounded-full text-[10px] font-bold shrink-0 transition-all cursor-pointer ${isActive ? 'bg-blueviolet text-white shadow-xs' : 'bg-white/80 text-slate-600 hover:bg-white border border-white'}">${escapeHtml(title)}</button>`;
+                return `<button type="button" data-branch-id="${escapeHtml(b.id)}" class="px-3 py-1 rounded-full text-[10px] font-bold shrink-0 transition-all cursor-pointer \( {isActive ? 'bg-blueviolet text-white shadow-xs' : 'bg-white/80 text-slate-600 hover:bg-white border border-white'}"> \){escapeHtml(title)}</button>`;
             }).join('');
 
             bar.querySelectorAll('[data-branch-id]').forEach(btn => {
@@ -714,18 +814,11 @@
                 return;
             }
 
-            const branches = state.branches.length ? state.branches : [{
-                id: 'root',
-                label: 'Principal',
-                username: (state.meta.name || state.meta.display_name || getSession()?.nickname || 'usuario').replace(/^@/, ''),
-                category: 'Nostr ID',
-                avatarUrl: state.meta.picture || '',
-                coverUrl: state.meta.banner || ''
-            }];
+            const branches = state.branches.length ? state.branches : branchesFromNostrMeta(state.meta || {});
 
             const activeBranch = branches.find(b => b.id === state.activeBranchId) || branches[0];
-            const username = (activeBranch.username || state.meta.name || state.meta.display_name || getSession()?.nickname || 'usuario').replace(/^@/, '');
-            const displayName = state.person.fullname || state.meta.display_name || username;
+            const username = (activeBranch.username || state.meta.name || state.meta.display_name || 'usuario').replace(/^@/, '');
+            const displayName = state.person.fullname || state.meta.display_name || state.meta.name || username;
             const branchLabel = activeBranch.label || 'Principal';
             const category = activeBranch.category || 'Nostr ID';
             const avatarUrl = activeBranch.avatarUrl || state.meta.picture || '';
@@ -758,9 +851,9 @@
             }
 
             const authTag = state.authMethod === 'privateKey' ? 'Chave assinada' : (state.authMethod === 'nip07' ? 'NIP-07' : 'Sessão');
-            document.getElementById('panel-branch-subtitle').textContent = `${branchLabel} • @${username} (${authTag})`;
+            document.getElementById('panel-branch-subtitle').textContent = `\( {branchLabel} • @ \){username} (${authTag})`;
             document.getElementById('perfil-display-name').textContent = displayName;
-            document.getElementById('perfil-handle-sub').textContent = `@${username}${state.npub ? ' • ' + state.npub.slice(0, 14) + '…' : ''}`;
+            document.getElementById('perfil-handle-sub').textContent = `@\( {username} \){state.npub ? ' • ' + state.npub.slice(0, 14) + '…' : ''}`;
             document.getElementById('perfil-about-text').textContent = state.person.about || 'Sem descrição cadastrada no perfil.';
 
             const perfilAv = document.getElementById('perfil-avatar-img');
@@ -780,7 +873,7 @@
 
             document.getElementById('perfil-details-list').innerHTML = detailRows.length
                 ? detailRows.map(r => `<div class="flex justify-between items-center py-1 border-b border-slate-100 last:border-none">
-                    <span class="text-slate-500 font-medium flex items-center gap-2"><i class="fa-solid ${escapeHtml(r.icon)} text-blueviolet w-3.5 text-center"></i>${escapeHtml(r.label)}</span>
+                    <span class="text-slate-500 font-medium flex items-center gap-2"><i class="fa-solid \( {escapeHtml(r.icon)} text-blueviolet w-3.5 text-center"></i> \){escapeHtml(r.label)}</span>
                     <span class="font-bold text-slate-800">${escapeHtml(r.val)}</span>
                   </div>`).join('')
                 : `<div class="text-[11px] text-slate-400">Informações extras não preenchidas na rede.</div>`;
@@ -909,7 +1002,7 @@
                 return;
             }
             const activeBranch = state.branches.find(b => b.id === state.activeBranchId) || state.branches[0] || {};
-            const username = (activeBranch.username || state.meta.name || state.meta.display_name || getSession()?.nickname || 'usuario').replace(/^@/, '');
+            const username = (activeBranch.username || state.meta.name || state.meta.display_name || 'usuario').replace(/^@/, '');
             const fn = state.person.fullname || username;
             const lines = [
                 'BEGIN:VCARD',
@@ -941,57 +1034,66 @@
 
             if (!authenticated || !state.pubkeyHex) {
                 syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem autenticação';
+                state.meta = {};
+                state.person = {};
+                state.branches = [];
+                state.channels = [];
                 renderAll();
                 return;
             }
 
+            state.meta = {};
+            state.person = {};
+            state.branches = [];
             renderAll();
+            syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse"></span>Buscando na rede…';
 
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [0], authors: [state.pubkeyHex], limit: 5 });
+                const events = await pool.querySync(RELAYS, {
+                    kinds: [0],
+                    authors: [state.pubkeyHex],
+                    limit: 10
+                });
+
                 if (events && events.length) {
                     events.sort((a, b) => b.created_at - a.created_at);
-                    const meta = JSON.parse(events[0].content || '{}');
-                    state.meta = meta;
+                    let meta = {};
+                    try {
+                        meta = JSON.parse(events[0].content || '{}') || {};
+                    } catch (parseErr) {
+                        console.warn('kind:0 content inválido:', parseErr);
+                        meta = {};
+                    }
 
-                    if (Array.isArray(meta.identity_tree) && meta.identity_tree.length) {
-                        state.branches = meta.identity_tree;
-                        const savedActive = localStorage.getItem(ACTIVE_BRANCH_KEY);
-                        if (savedActive && state.branches.some(b => b.id === savedActive)) {
-                            state.activeBranchId = savedActive;
-                        } else if (meta.active_branch_id && state.branches.some(b => b.id === meta.active_branch_id)) {
-                            state.activeBranchId = meta.active_branch_id;
-                        } else {
-                            state.activeBranchId = state.branches[0].id;
-                        }
+                    state.meta = meta;
+                    state.branches = branchesFromNostrMeta(meta);
+
+                    const savedActive = localStorage.getItem(ACTIVE_BRANCH_KEY);
+                    if (savedActive && state.branches.some(b => b.id === savedActive)) {
+                        state.activeBranchId = savedActive;
+                    } else if (meta.active_branch_id && state.branches.some(b => b.id === meta.active_branch_id)) {
+                        state.activeBranchId = meta.active_branch_id;
+                    } else {
+                        state.activeBranchId = state.branches[0]?.id || 'root';
                     }
 
                     const rootOrActive = state.branches.find(b => b.id === state.activeBranchId) || state.branches[0] || {};
-                    state.person = pickSharedPerson({
-                        ...rootOrActive,
-                        about: meta.about ?? rootOrActive.about ?? '',
-                        website: meta.website ?? rootOrActive.website ?? '',
-                        number: meta.lorespace_number ?? rootOrActive.number ?? '',
-                        email: meta.lorespace_email ?? meta.login_email ?? rootOrActive.email ?? '',
-                        fullname: meta.lorespace_fullname ?? meta.display_name ?? meta.name ?? rootOrActive.fullname ?? '',
-                        age: meta.lorespace_age ?? rootOrActive.age ?? '',
-                        gender: meta.gender ?? rootOrActive.gender ?? '',
-                        nationality: meta.nationality ?? rootOrActive.nationality ?? '',
-                        status: meta.status ?? rootOrActive.status ?? '',
-                        tiktok: meta.tiktok ?? rootOrActive.tiktok ?? '',
-                        facebook: meta.facebook ?? rootOrActive.facebook ?? '',
-                        instagram: meta.instagram ?? rootOrActive.instagram ?? '',
-                        linkedin: meta.linkedin ?? rootOrActive.linkedin ?? ''
-                    });
+                    state.person = personFromNostrMeta({ ...meta, ...rootOrActive });
 
                     renderAll();
                     syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Autenticado Nostr';
                 } else {
+                    state.meta = {};
+                    state.branches = branchesFromNostrMeta({});
+                    state.person = personFromNostrMeta({});
                     renderAll();
                     syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem evento kind:0';
                 }
             } catch (e) {
                 console.warn('Erro ao buscar perfil Nostr:', e);
+                state.meta = state.meta || {};
+                if (!state.branches.length) state.branches = branchesFromNostrMeta(state.meta);
+                if (!Object.keys(state.person || {}).length) state.person = personFromNostrMeta(state.meta);
                 renderAll();
                 syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Erro nos relays';
             }
@@ -1032,7 +1134,7 @@
                     glare.style.setProperty('--glare-x', `${glareX}%`);
                     glare.style.setProperty('--glare-y', `${glareY}%`);
                 });
-                card.style.transform = `rotateY(${rotateY}deg) rotateX(${rotateX}deg)`;
+                card.style.transform = `rotateY(\( {rotateY}deg) rotateX( \){rotateX}deg)`;
             });
 
             container.addEventListener('mouseleave', () => {
@@ -1057,7 +1159,7 @@
                     glare.style.setProperty('--glare-x', `${glareX}%`);
                     glare.style.setProperty('--glare-y', `${glareY}%`);
                 });
-                card.style.transform = `rotateY(${rotateY}deg) rotateX(${rotateX}deg)`;
+                card.style.transform = `rotateY(\( {rotateY}deg) rotateX( \){rotateX}deg)`;
             }, { passive: true });
 
             container.addEventListener('touchend', () => {
