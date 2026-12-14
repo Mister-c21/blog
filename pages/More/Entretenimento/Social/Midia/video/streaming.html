@@ -99,6 +99,14 @@
         .wiki-se-btn{display:flex;align-items:center;gap:8px;width:100%;padding:9px 10px;border-radius:11px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);color:#f3f4f6;font-size:11px;font-weight:600;cursor:pointer;transition:.15s;text-align:left}
         .wiki-se-btn:hover{border-color:rgba(124,58,237,.65);background:rgba(124,58,237,.2);color:#fff}
         .wiki-se-btn i{width:14px;text-align:center;color:#c4b5fd}
+        #wikiArticleSubmodal{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.78);backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center;padding:0}
+        #wikiArticleSubmodal.hidden{display:none}
+        @media (min-width:640px){#wikiArticleSubmodal{align-items:center;padding:1.25rem}}
+        .wiki-submodal-card{width:100%;max-width:100%;max-height:88vh;background:#16161a;color:#f3f4f6;border:1px solid rgba(255,255,255,.12);border-radius:1.25rem 1.25rem 0 0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.65)}
+        @media (min-width:640px){.wiki-submodal-card{max-width:42rem;border-radius:1.25rem;max-height:85vh}}
+        .wiki-submodal-body{padding:1rem 1.25rem 1.5rem;overflow-y:auto;display:flex;flex-direction:column;gap:1rem}
+        .wiki-submodal-paragraphs p{font-size:13px;line-height:1.65;color:#e5e7eb;margin-bottom:.85rem}
+        .wiki-submodal-paragraphs p:last-child{margin-bottom:0}
         @media (min-width:1024px){
             #detailShell{flex-direction:row;height:100dvh}
             #playerStage{flex:1 1 0;min-height:100%;min-width:0;height:100%}
@@ -367,6 +375,26 @@
     </div>
 </div>
 
+<div id="wikiArticleSubmodal" class="hidden" onclick="closeWikiArticleSubmodalOnBackdrop(event)">
+    <div class="wiki-submodal-card" onclick="event.stopPropagation()">
+        <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-white/10 bg-white/[0.03] shrink-0">
+            <div class="min-w-0">
+                <span id="wikiSubmodalBadge" class="text-[10px] font-bold uppercase tracking-wider text-purple-300 block">Artigo · Wikipédia</span>
+                <h3 id="wikiSubmodalTitle" class="text-base sm:text-lg font-extrabold text-white truncate">Carregando artigo...</h3>
+            </div>
+            <button type="button" onclick="closeWikiArticleSubmodal()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer" aria-label="Fechar submodal">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        <div class="wiki-submodal-body no-scrollbar" id="wikiSubmodalContent">
+            <div class="flex items-center gap-2 text-xs text-gray-400 py-8 justify-center">
+                <i class="fa-solid fa-spinner fa-spin text-secondary"></i>
+                <span>Carregando conteúdo do artigo na Wikipédia...</span>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 const DEFAULT_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJkZWQwMDIzZmIxYmVmNDIwMTFmZWJhZGEwZjA5ZTc2MCIsIm5iZiI6MTc5Njg5ODY1My4yMTgsInN1YiI6IjZiMWE3ZjVkMGI2YmYyMzg1ODM1NzM4NyIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.rLdvsdcrNhk1pQj7DsXkrgT3_ZFlfRreZeLXWV6gzoQ';
 const TMDB_READ_TOKEN = DEFAULT_TOKEN;
@@ -412,6 +440,10 @@ let catalogPage=1;
 const ITEMS_PER_PAGE=28;
 let _searchDebounce=null;
 let _wikiFetchSeq=0;
+let _wikiSubmodalSeq=0;
+let _activeWikiLang='pt';
+window.__lpWikiStoryItems=window.__lpWikiStoryItems||[];
+window.__lpWikiRelatedItems=window.__lpWikiRelatedItems||[];
 
 const providerData={
     anime:{name:'Anime',mediaKind:'tv',url:'https://www.themoviedb.org/tv',searchUrl:q=>`https://www.themoviedb.org/search/tv?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false},
@@ -1027,6 +1059,7 @@ function openModal(id){document.getElementById(id)?.classList.remove('hidden');i
 function closeModal(id){
     document.getElementById(id)?.classList.add('hidden');
     if(id==='detailModal'){
+        closeWikiArticleSubmodal();
         document.body.style.overflow='';
         if(isPlayerFullscreen()){try{document.exitFullscreen?.()}catch(_){}}
         unlockOrientationIfPossible();
@@ -1059,6 +1092,8 @@ function updateDetailLayoutForType(isMovie){
 
 // --- WIKIPEDIA API INTEGRATION FOR DETAIL MODAL ---
 function resetWikiModalSections(title){
+    window.__lpWikiStoryItems=[];
+    window.__lpWikiRelatedItems=[];
     const badge=document.getElementById('wikiSmartQueryBadge');
     const provLabel=providerData[currentItemFullData?.provider||currentProvider]?.name||'';
     if(badge)badge.textContent=`${title||''} ${provLabel}`.trim();
@@ -1214,6 +1249,7 @@ async function enrichCastThumbnailsFromWiki(lang,people){
 }
 
 function renderWikiCastStories(people,statusText){
+    window.__lpWikiStoryItems=Array.isArray(people)?people:[];
     const track=document.getElementById('wikiCastStoriesTrack');
     const st=document.getElementById('wikiCastStatus');
     if(st)st.textContent=statusText||'';
@@ -1222,11 +1258,10 @@ function renderWikiCastStories(people,statusText){
         track.innerHTML='<p class="text-xs text-gray-500 py-2">Nenhum personagem ou elenco encontrado na Wikipédia.</p>';
         return;
     }
-    track.innerHTML=people.map(p=>{
+    track.innerHTML=people.map((p,idx)=>{
         const initials=p.name.split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase()||'?';
         const safeName=p.name.replace(/"/g,'&quot;');
-        const wikiUrl=`https://pt.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(p.name)}`;
-        return `<div class="wiki-story-item" title="${safeName} · ${p.role.replace(/"/g,'&quot;')}" onclick="window.open(${JSON.stringify(wikiUrl)},'_blank','noopener,noreferrer')">
+        return `<div class="wiki-story-item" title="${safeName} · ${p.role.replace(/"/g,'&quot;')}" onclick="openWikiArticleSubmodal('story',${idx})">
             <div class="wiki-story-ring">
                 <div class="wiki-story-avatar">${p.img?`<img src="${p.img}" alt="${safeName}" loading="lazy">`:`<span>${initials}</span>`}</div>
             </div>
@@ -1250,15 +1285,15 @@ function renderWikiMetaList(facts,articleUrl,articleTitle){
 }
 
 function renderWikiRelatedArticles(articles){
+    window.__lpWikiRelatedItems=Array.isArray(articles)?articles:[];
     const track=document.getElementById('wikiRelatedTrack');
     if(!track)return;
     if(!articles||!articles.length){
         track.innerHTML='<p class="text-xs text-gray-500 py-2">Nenhum artigo semelhante encontrado.</p>';
         return;
     }
-    track.innerHTML=articles.map(a=>{
-        const url=a.fullurl||`https://pt.wikipedia.org/wiki/${encodeURIComponent(a.title.replace(/\s+/g,'_'))}`;
-        return `<div class="wiki-article-card" onclick="window.open(${JSON.stringify(url)},'_blank','noopener,noreferrer')">
+    track.innerHTML=articles.map((a,idx)=>{
+        return `<div class="wiki-article-card" onclick="openWikiArticleSubmodal('related',${idx})">
             <div class="wiki-article-thumb">${a.thumb?`<img src="${a.thumb}" alt="${a.title.replace(/"/g,'&quot;')}" loading="lazy">`:`<i class="fa-brands fa-wikipedia-w"></i>`}</div>
             <div class="wiki-article-body">
                 <span class="wiki-article-title">${a.title}</span>
@@ -1266,6 +1301,121 @@ function renderWikiRelatedArticles(articles){
             </div>
         </div>`;
     }).join('');
+}
+
+function closeWikiArticleSubmodal(){
+    _wikiSubmodalSeq++;
+    const modal=document.getElementById('wikiArticleSubmodal');
+    if(modal)modal.classList.add('hidden');
+}
+
+function closeWikiArticleSubmodalOnBackdrop(e){
+    if(e.target&&e.target.id==='wikiArticleSubmodal')closeWikiArticleSubmodal();
+}
+
+function formatWikiArticleParagraphs(extractText){
+    const raw=String(extractText||'').trim();
+    if(!raw)return '<p class="text-gray-400">Conteúdo textual não disponível para este artigo na Wikipédia.</p>';
+    const parts=raw.split(/\n{2,}|\n/).map(p=>p.trim()).filter(Boolean);
+    return parts.map(p=>`<p>${p.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</p>`).join('');
+}
+
+async function openWikiArticleSubmodal(kind,index){
+    const sourceList=kind==='story'?window.__lpWikiStoryItems:window.__lpWikiRelatedItems;
+    const item=sourceList&&sourceList[index];
+    if(!item)return;
+
+    const seq=++_wikiSubmodalSeq;
+    const modal=document.getElementById('wikiArticleSubmodal');
+    const badge=document.getElementById('wikiSubmodalBadge');
+    const titleEl=document.getElementById('wikiSubmodalTitle');
+    const bodyEl=document.getElementById('wikiSubmodalContent');
+    if(!modal||!titleEl||!bodyEl)return;
+
+    const initialTitle=item.title||item.name||'Artigo Wikipédia';
+    if(badge)badge.textContent=kind==='story'?(item.role||'Personagem / Elenco · Wikipédia'):'Artigo Semelhante · Wikipédia';
+    titleEl.textContent=initialTitle;
+    bodyEl.innerHTML=`<div class="flex items-center gap-2 text-xs text-gray-400 py-8 justify-center"><i class="fa-solid fa-spinner fa-spin text-secondary"></i><span>Carregando artigo "${initialTitle.replace(/</g,'&lt;')}" na Wikipédia...</span></div>`;
+    modal.classList.remove('hidden');
+
+    const langs=[_activeWikiLang,'pt','en'].filter((v,i,a)=>v&&a.indexOf(v)===i);
+    let resolvedPage=null;
+    let resolvedLang=_activeWikiLang||'pt';
+
+    for(const lang of langs){
+        if(seq!==_wikiSubmodalSeq)return;
+        try{
+            let targetTitle=initialTitle;
+            let pageData=await wikiApiFetch(lang,{
+                titles:targetTitle,
+                redirects:'1',
+                prop:'extracts|pageimages|info',
+                explaintext:'1',
+                exsectionformat:'plain',
+                piprop:'thumbnail',
+                pithumbsize:480,
+                inprop:'url'
+            });
+            let pagesObj=pageData?.query?.pages||{};
+            let page=Object.values(pagesObj)[0];
+            if(!page||page.missing!==undefined||!String(page.extract||'').trim()){
+                const searchRes=await wikiApiFetch(lang,{
+                    list:'search',
+                    srsearch:initialTitle,
+                    srlimit:1
+                });
+                const hitTitle=searchRes?.query?.search?.[0]?.title;
+                if(hitTitle){
+                    pageData=await wikiApiFetch(lang,{
+                        titles:hitTitle,
+                        redirects:'1',
+                        prop:'extracts|pageimages|info',
+                        explaintext:'1',
+                        exsectionformat:'plain',
+                        piprop:'thumbnail',
+                        pithumbsize:480,
+                        inprop:'url'
+                    });
+                    page=Object.values(pageData?.query?.pages||{})[0];
+                }
+            }
+            if(page&&page.missing===undefined&&String(page.extract||'').trim()){
+                resolvedPage=page;
+                resolvedLang=lang;
+                break;
+            }
+        }catch(_){}
+    }
+
+    if(seq!==_wikiSubmodalSeq)return;
+
+    if(!resolvedPage){
+        const fallbackUrl=item.fullurl||`https://${resolvedLang}.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(initialTitle)}`;
+        bodyEl.innerHTML=`
+            ${item.thumb||item.img?`<img src="${item.thumb||item.img}" alt="${initialTitle.replace(/"/g,'&quot;')}" class="w-full max-h-56 object-cover rounded-xl bg-black/40 border border-white/10">`:''}
+            <p class="text-xs text-gray-300 leading-relaxed">${(item.snippet||item.role||'Não foi possível carregar o texto completo deste artigo diretamente.').replace(/</g,'&lt;')}</p>
+            <div class="pt-1">
+                <a href="${fallbackUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-secondary text-white text-xs font-bold hover:opacity-90 transition">
+                    Abrir na Wikipédia <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                </a>
+            </div>`;
+        return;
+    }
+
+    const pageTitle=resolvedPage.title||initialTitle;
+    const thumbSrc=resolvedPage.thumbnail?.source||item.thumb||item.img||'';
+    const articleUrl=resolvedPage.fullurl||`https://${resolvedLang}.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/\s+/g,'_'))}`;
+    titleEl.textContent=pageTitle;
+
+    bodyEl.innerHTML=`
+        ${thumbSrc?`<img src="${thumbSrc}" alt="${pageTitle.replace(/"/g,'&quot;')}" class="w-full max-h-60 object-cover rounded-xl bg-black/40 border border-white/10">`:''}
+        <div class="wiki-submodal-paragraphs">${formatWikiArticleParagraphs(resolvedPage.extract)}</div>
+        <div class="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+            <span class="text-[11px] text-gray-400">Wikipédia (${resolvedLang.toUpperCase()})</span>
+            <a href="${articleUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-secondary text-white text-xs font-bold border border-white/15 transition">
+                Ver artigo completo <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+            </a>
+        </div>`;
 }
 
 async function loadWikipediaContentForDetail(title,fullItem){
@@ -1290,6 +1440,7 @@ async function loadWikipediaContentForDetail(title,fullItem){
             const allHits=hits.length?hits:fallbackHits;
             if(!allHits.length)continue;
 
+            _activeWikiLang=lang;
             const mainHit=allHits[0];
             const pageData=await wikiApiFetch(lang,{
                 titles:mainHit.title,
