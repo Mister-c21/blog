@@ -34,7 +34,7 @@
         body {
             font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
             background:
-                radial-gradient(circle at 12% 18%, rgba(124, 58, 237, 0.14), transparent 42%),
+                radial-gradient(circle at 12% 18%, rgba(124, 58, 237, pap 0.14), transparent 42%),
                 radial-gradient(circle at 88% 82%, rgba(16, 185, 129, 0.10), transparent 45%),
                 #F4F5FB;
             overflow: hidden;
@@ -138,8 +138,8 @@
             scrollbar-width: none;
         }
 
+        /* Scanner só via FAB, e só no mobile */
         @media (min-width: 768px) {
-            #mobile-scan-btn,
             #scan-fab {
                 display: none !important;
             }
@@ -187,21 +187,15 @@
                                 </div>
 
                                 <div class="flex items-center justify-between gap-2">
-                                    <div class="flex items-center space-x-1.5 bg-white/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-white shadow-2xs inline-flex max-w-[180px]">
+                                    <div class="flex items-center space-x-1.5 bg-white/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-white shadow-2xs inline-flex max-w-[230px]">
                                         <i class="fa-solid fa-fingerprint text-[9px] text-blueviolet shrink-0"></i>
                                         <span id="card-npub-badge" class="font-mono font-semibold text-[9px] text-slate-700 truncate">npub...</span>
                                     </div>
 
-                                    <div class="flex items-center gap-1.5 shrink-0">
-                                        <button id="mobile-scan-btn" type="button" onclick="openCardScanner()" class="md:hidden px-2.5 py-1.5 rounded-full text-[10px] font-bold tracking-wide transition-all duration-200 flex items-center space-x-1 bg-white/90 border border-white text-blueviolet shadow-sm active:scale-95">
-                                            <i class="fa-solid fa-qrcode text-[10px]"></i>
-                                            <span>Scan</span>
-                                        </button>
-                                        <button id="nav-button" class="md:hidden px-3.5 py-1.5 rounded-full text-[10px] font-bold tracking-wide transition-all duration-200 flex items-center space-x-1.5 bg-gradient-to-r from-blueviolet to-blueviolet-deep text-white shadow-md shadow-blueviolet/25 active:scale-95">
-                                            <span>Contatos</span>
-                                            <i class="fa-solid fa-address-card text-[9px]"></i>
-                                        </button>
-                                    </div>
+                                    <button id="nav-button" class="md:hidden px-3.5 py-1.5 rounded-full text-[10px] font-bold tracking-wide transition-all duration-200 flex items-center space-x-1.5 bg-gradient-to-r from-blueviolet to-blueviolet-deep text-white shadow-md shadow-blueviolet/25 active:scale-95 shrink-0">
+                                        <span>Contatos</span>
+                                        <i class="fa-solid fa-address-card text-[9px]"></i>
+                                    </button>
                                 </div>
                             </div>
 
@@ -331,7 +325,7 @@
 
     </div>
 
-    <!-- FAB SCAN (mobile) -->
+    <!-- FAB SCAN: única entrada do scanner (mobile) -->
     <button id="scan-fab" type="button" onclick="openCardScanner()" class="md:hidden fixed bottom-6 right-5 z-[55] w-14 h-14 rounded-2xl bg-gradient-to-br from-blueviolet to-fuchsia-500 text-white shadow-lg shadow-blueviolet/30 flex items-center justify-center active:scale-95 transition-transform" title="Escanear card">
         <i class="fa-solid fa-camera text-lg"></i>
     </button>
@@ -359,7 +353,7 @@
         </div>
     </div>
 
-    <!-- PERFIL ESCANEADO -->
+    <!-- PERFIL ESCANEADO (mesma fonte da Central: kind:0 + identity_tree) -->
     <div id="scanned-profile-modal" class="fixed inset-0 z-[75] bg-slate-900/45 backdrop-blur-sm hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
         <div class="bg-white/95 backdrop-blur-xl border border-white rounded-t-3xl sm:rounded-3xl w-full max-w-md shadow-2xl overflow-hidden max-h-[94vh] flex flex-col">
             <div class="relative h-28 bg-gradient-to-br from-blueviolet to-fuchsia-500 shrink-0">
@@ -377,10 +371,11 @@
                     <div class="min-w-0 pb-1 flex-1">
                         <div id="scanned-name" class="text-base font-extrabold text-slate-900 truncate uppercase tracking-wide">—</div>
                         <div id="scanned-username" class="text-[12px] text-blueviolet font-semibold truncate">@usuario</div>
+                        <div id="scanned-category" class="text-[10px] text-slate-500 font-medium mt-0.5 hidden"></div>
                     </div>
                 </div>
 
-                <p id="scanned-about" class="text-xs text-slate-600 leading-relaxed line-clamp-4">—</p>
+                <p id="scanned-about" class="text-xs text-slate-600 leading-relaxed line-clamp-4 whitespace-pre-line">—</p>
                 <div id="scanned-npub" class="text-[10px] font-mono text-slate-400 break-all bg-slate-50 rounded-xl px-3 py-2 border border-slate-100"></div>
 
                 <div class="flex gap-2 pt-1">
@@ -469,6 +464,7 @@
         const ACTIVE_BRANCH_KEY = 'nostr_active_branch_id';
         const PRIVACY_KEY = 'nostr_privacy_prefs';
         const SCANNED_CONTACTS_KEY = 'lorespace_scanned_contacts';
+        /* Mesmos campos da Central da conta */
         const SHARED_PERSON_FIELDS = ['about','website','number','email','fullname','age','gender','nationality','status','tiktok','facebook','instagram','linkedin'];
 
         const pool = new NostrTools.SimplePool();
@@ -614,6 +610,58 @@
             const out = {};
             SHARED_PERSON_FIELDS.forEach(k => { out[k] = src[k] ?? ''; });
             return out;
+        }
+
+        /* Mesma resolução da Central: identity_tree + lorespace_* + meta padrão */
+        function resolveProfileFromMeta(meta = {}) {
+            const tree = Array.isArray(meta.identity_tree) ? meta.identity_tree : [];
+            let active = null;
+            if (meta.active_branch_id && tree.length) {
+                active = tree.find(b => b.id === meta.active_branch_id) || null;
+            }
+            if (!active && tree.length) {
+                active = tree.find(b => b.id === 'root') || tree[0];
+            }
+
+            const rootOrActive = active || {};
+            const person = pickSharedPerson({
+                about: meta.about ?? rootOrActive.about ?? '',
+                website: meta.website ?? rootOrActive.website ?? '',
+                number: meta.lorespace_number ?? rootOrActive.number ?? '',
+                email: meta.lorespace_email ?? meta.login_email ?? rootOrActive.email ?? '',
+                fullname: meta.lorespace_fullname ?? meta.display_name ?? meta.name ?? rootOrActive.fullname ?? '',
+                age: meta.lorespace_age ?? rootOrActive.age ?? '',
+                gender: meta.gender ?? rootOrActive.gender ?? '',
+                nationality: meta.nationality ?? rootOrActive.nationality ?? '',
+                status: meta.status ?? rootOrActive.status ?? '',
+                tiktok: meta.tiktok ?? rootOrActive.tiktok ?? '',
+                facebook: meta.facebook ?? rootOrActive.facebook ?? '',
+                instagram: meta.instagram ?? rootOrActive.instagram ?? '',
+                linkedin: meta.linkedin ?? rootOrActive.linkedin ?? ''
+            });
+
+            const username = String(
+                rootOrActive.username || meta.name || meta.display_name || 'usuario'
+            ).replace(/^@/, '');
+
+            const displayName = person.fullname || meta.display_name || meta.name || username;
+            const label = rootOrActive.label || 'Principal';
+            const category = rootOrActive.category || '';
+            const avatarUrl = rootOrActive.avatarUrl || meta.picture || '';
+            const coverUrl = rootOrActive.coverUrl || meta.banner || '';
+
+            return {
+                meta,
+                person,
+                branch: rootOrActive,
+                username,
+                displayName,
+                label,
+                category,
+                avatarUrl,
+                coverUrl,
+                branches: tree
+            };
         }
 
         function buildChannels(person, npub, username) {
@@ -804,27 +852,24 @@
                 return;
             }
 
-            const branches = state.branches.length ? state.branches : [{
-                id: 'root',
-                label: 'Principal',
-                username: (state.meta.name || state.meta.display_name || getSession()?.nickname || 'usuario').replace(/^@/, ''),
-                category: 'Nostr ID',
-                avatarUrl: state.meta.picture || '',
-                coverUrl: state.meta.banner || ''
-            }];
+            const resolved = resolveProfileFromMeta({
+                ...state.meta,
+                identity_tree: state.branches.length ? state.branches : state.meta.identity_tree,
+                active_branch_id: state.activeBranchId || state.meta.active_branch_id
+            });
 
-            const activeBranch = branches.find(b => b.id === state.activeBranchId) || branches[0];
-            const username = (activeBranch.username || state.meta.name || state.meta.display_name || getSession()?.nickname || 'usuario').replace(/^@/, '');
-            const displayName = state.person.fullname || state.meta.display_name || username;
-            const branchLabel = activeBranch.label || 'Principal';
-            const category = activeBranch.category || 'Nostr ID';
-            const avatarUrl = activeBranch.avatarUrl || state.meta.picture || '';
-            const coverUrl = activeBranch.coverUrl || state.meta.banner || '';
+            const username = resolved.username || (getSession()?.nickname || 'usuario').replace(/^@/, '');
+            const displayName = state.person.fullname || resolved.displayName || username;
+            const branchLabel = resolved.label || 'Principal';
+            const category = resolved.category || 'Nostr ID';
+            const avatarUrl = resolved.avatarUrl || '';
+            const coverUrl = resolved.coverUrl || '';
+            const about = state.person.about || resolved.person.about || '';
 
             document.getElementById('card-display-name').textContent = displayName;
             document.getElementById('card-display-handle').textContent = `@${username} • LoreSpace`;
             document.getElementById('card-branch-label').textContent = branchLabel;
-            document.getElementById('card-category-badge').textContent = category;
+            document.getElementById('card-category-badge').textContent = category || 'NOSTR ID';
             document.getElementById('card-npub-badge').textContent = state.npub || state.pubkeyHex;
 
             const cardAvImg = document.getElementById('card-avatar-img');
@@ -851,7 +896,7 @@
             document.getElementById('panel-branch-subtitle').textContent = `\( {branchLabel} • @ \){username} (${authTag})`;
             document.getElementById('perfil-display-name').textContent = displayName;
             document.getElementById('perfil-handle-sub').textContent = `@\( {username} \){state.npub ? ' • ' + state.npub.slice(0, 14) + '…' : ''}`;
-            document.getElementById('perfil-about-text').textContent = state.person.about || 'Sem descrição cadastrada no perfil.';
+            document.getElementById('perfil-about-text').textContent = about || 'Sem descrição cadastrada no perfil.';
 
             const perfilAv = document.getElementById('perfil-avatar-img');
             if (avatarUrl) {
@@ -1071,42 +1116,29 @@
         }
 
         async function fetchProfileByPubkey(pubkeyHex) {
-            const events = await pool.querySync(RELAYS, { kinds: [0], authors: [pubkeyHex], limit: 3 });
-            if (!events?.length) return { meta: {}, person: {} };
+            const events = await pool.querySync(RELAYS, { kinds: [0], authors: [pubkeyHex], limit: 5 });
+            if (!events?.length) {
+                return resolveProfileFromMeta({});
+            }
             events.sort((a, b) => b.created_at - a.created_at);
             let meta = {};
             try { meta = JSON.parse(events[0].content || '{}'); } catch { meta = {}; }
-            const person = pickSharedPerson({
-                about: meta.about || '',
-                website: meta.website || '',
-                number: meta.lorespace_number || '',
-                email: meta.lorespace_email || meta.login_email || '',
-                fullname: meta.lorespace_fullname || meta.display_name || meta.name || '',
-                age: meta.lorespace_age || '',
-                gender: meta.gender || '',
-                nationality: meta.nationality || '',
-                status: meta.status || '',
-                tiktok: meta.tiktok || '',
-                facebook: meta.facebook || '',
-                instagram: meta.instagram || '',
-                linkedin: meta.linkedin || ''
-            });
-            return { meta, person };
+            return resolveProfileFromMeta(meta);
         }
 
         function renderScannedSocials(person, npub) {
             const box = document.getElementById('scanned-socials');
             const items = [];
-            if (npub) items.push({ label: 'npub', icon: 'fa-fingerprint', href: `https://njump.me/${npub}`, value: npub });
-            if (person.website) items.push({ label: 'Site', icon: 'fa-globe', href: person.website, value: person.website });
-            if (person.instagram) items.push({ label: 'Instagram', icon: 'fa-brands fa-instagram', href: person.instagram, value: person.instagram });
-            if (person.tiktok) items.push({ label: 'TikTok', icon: 'fa-brands fa-tiktok', href: person.tiktok, value: person.tiktok });
-            if (person.facebook) items.push({ label: 'Facebook', icon: 'fa-brands fa-facebook', href: person.facebook, value: person.facebook });
-            if (person.linkedin) items.push({ label: 'LinkedIn', icon: 'fa-brands fa-linkedin', href: person.linkedin, value: person.linkedin });
-            if (person.email) items.push({ label: 'E-mail', icon: 'fa-envelope', href: `mailto:${person.email}`, value: person.email });
+            if (npub) items.push({ label: 'npub', icon: 'fa-fingerprint', href: `https://njump.me/${npub}` });
+            if (person.website) items.push({ label: 'Site', icon: 'fa-globe', href: person.website });
+            if (person.instagram) items.push({ label: 'Instagram', icon: 'fa-brands fa-instagram', href: person.instagram });
+            if (person.tiktok) items.push({ label: 'TikTok', icon: 'fa-brands fa-tiktok', href: person.tiktok });
+            if (person.facebook) items.push({ label: 'Facebook', icon: 'fa-brands fa-facebook', href: person.facebook });
+            if (person.linkedin) items.push({ label: 'LinkedIn', icon: 'fa-brands fa-linkedin', href: person.linkedin });
+            if (person.email) items.push({ label: 'E-mail', icon: 'fa-envelope', href: `mailto:${person.email}` });
             if (person.number) {
                 const digits = String(person.number).replace(/\D/g, '');
-                items.push({ label: 'WhatsApp', icon: 'fa-phone', href: digits ? `https://wa.me/${digits}` : '#', value: person.number });
+                items.push({ label: 'WhatsApp', icon: 'fa-phone', href: digits ? `https://wa.me/${digits}` : '#' });
             }
 
             if (!items.length) {
@@ -1124,16 +1156,25 @@
 
         function showScannedProfileUI(profile) {
             scannedProfile = profile;
-            const name = profile.person.fullname || profile.meta.display_name || profile.meta.name || 'Usuário Nostr';
-            const username = (profile.meta.name || profile.meta.display_name || name).replace(/^@/, '');
+            const name = profile.displayName || profile.person.fullname || profile.username || 'Usuário Nostr';
+            const username = (profile.username || name).replace(/^@/, '');
+
             document.getElementById('scanned-name').textContent = name;
-            document.getElementById('scanned-username').textContent = `@${username}`;
+            document.getElementById('scanned-username').textContent = `@\( {username} \){profile.label ? ' · ' + profile.label : ''}`;
             document.getElementById('scanned-about').textContent = profile.person.about || profile.meta.about || 'Sem descrição no perfil.';
             document.getElementById('scanned-npub').textContent = profile.npub || profile.pubkeyHex;
 
+            const catEl = document.getElementById('scanned-category');
+            if (profile.category) {
+                catEl.textContent = profile.category;
+                catEl.classList.remove('hidden');
+            } else {
+                catEl.classList.add('hidden');
+            }
+
             const cover = document.getElementById('scanned-cover');
-            if (profile.meta.banner) {
-                cover.src = profile.meta.banner;
+            if (profile.coverUrl) {
+                cover.src = profile.coverUrl;
                 cover.classList.remove('hidden');
             } else {
                 cover.classList.add('hidden');
@@ -1141,8 +1182,8 @@
 
             const av = document.getElementById('scanned-avatar');
             const avFb = document.getElementById('scanned-avatar-fallback');
-            if (profile.meta.picture) {
-                av.src = profile.meta.picture;
+            if (profile.avatarUrl) {
+                av.src = profile.avatarUrl;
                 av.classList.remove('hidden');
                 avFb.style.display = 'none';
             } else {
@@ -1150,12 +1191,9 @@
                 avFb.style.display = 'flex';
             }
 
-            const followBtn = document.getElementById('scanned-follow-btn');
-            followBtn.innerHTML = '<i class="fa-solid fa-user-check mr-1.5"></i>Seguir';
-            followBtn.classList.remove('opacity-70');
-
-            const addBtn = document.getElementById('scanned-add-btn');
-            addBtn.innerHTML = '<i class="fa-solid fa-user-plus mr-1.5 text-blueviolet"></i>Adicionar';
+            document.getElementById('scanned-follow-btn').innerHTML = '<i class="fa-solid fa-user-check mr-1.5"></i>Seguir';
+            document.getElementById('scanned-follow-btn').classList.remove('opacity-70');
+            document.getElementById('scanned-add-btn').innerHTML = '<i class="fa-solid fa-user-plus mr-1.5 text-blueviolet"></i>Adicionar';
 
             renderScannedSocials(profile.person, profile.npub);
             document.getElementById('scanned-profile-modal').classList.remove('hidden');
@@ -1207,16 +1245,17 @@
                 const entry = {
                     pubkeyHex: scannedProfile.pubkeyHex,
                     npub: scannedProfile.npub,
-                    name: scannedProfile.person.fullname || scannedProfile.meta.display_name || scannedProfile.meta.name || '',
-                    picture: scannedProfile.meta.picture || '',
+                    name: scannedProfile.displayName || scannedProfile.person.fullname || scannedProfile.username || '',
+                    username: scannedProfile.username || '',
+                    picture: scannedProfile.avatarUrl || '',
+                    about: scannedProfile.person.about || '',
                     addedAt: Date.now()
                 };
                 const filtered = list.filter(c => c.pubkeyHex !== entry.pubkeyHex);
                 filtered.unshift(entry);
                 localStorage.setItem(SCANNED_CONTACTS_KEY, JSON.stringify(filtered.slice(0, 50)));
                 showToast('Contato adicionado localmente.');
-                const btn = document.getElementById('scanned-add-btn');
-                btn.innerHTML = '<i class="fa-solid fa-check mr-1.5 text-emerald-600"></i>Adicionado';
+                document.getElementById('scanned-add-btn').innerHTML = '<i class="fa-solid fa-check mr-1.5 text-emerald-600"></i>Adicionado';
             } catch {
                 showToast('Não foi possível salvar o contato.');
             }
@@ -1238,12 +1277,11 @@
 
             try {
                 await closeCardScanner();
-                const { meta, person } = await fetchProfileByPubkey(parsed.pubkeyHex);
+                const resolved = await fetchProfileByPubkey(parsed.pubkeyHex);
                 showScannedProfileUI({
                     pubkeyHex: parsed.pubkeyHex,
                     npub: parsed.npub,
-                    meta,
-                    person
+                    ...resolved
                 });
                 showToast('Perfil carregado.');
             } catch (e) {
@@ -1318,8 +1356,9 @@
                     const meta = JSON.parse(events[0].content || '{}');
                     state.meta = meta;
 
-                    if (Array.isArray(meta.identity_tree) && meta.identity_tree.length) {
-                        state.branches = meta.identity_tree;
+                    const resolved = resolveProfileFromMeta(meta);
+                    if (resolved.branches.length) {
+                        state.branches = resolved.branches;
                         const savedActive = localStorage.getItem(ACTIVE_BRANCH_KEY);
                         if (savedActive && state.branches.some(b => b.id === savedActive)) {
                             state.activeBranchId = savedActive;
@@ -1330,24 +1369,7 @@
                         }
                     }
 
-                    const rootOrActive = state.branches.find(b => b.id === state.activeBranchId) || state.branches[0] || {};
-                    state.person = pickSharedPerson({
-                        ...rootOrActive,
-                        about: meta.about ?? rootOrActive.about ?? '',
-                        website: meta.website ?? rootOrActive.website ?? '',
-                        number: meta.lorespace_number ?? rootOrActive.number ?? '',
-                        email: meta.lorespace_email ?? meta.login_email ?? rootOrActive.email ?? '',
-                        fullname: meta.lorespace_fullname ?? meta.display_name ?? meta.name ?? rootOrActive.fullname ?? '',
-                        age: meta.lorespace_age ?? rootOrActive.age ?? '',
-                        gender: meta.gender ?? rootOrActive.gender ?? '',
-                        nationality: meta.nationality ?? rootOrActive.nationality ?? '',
-                        status: meta.status ?? rootOrActive.status ?? '',
-                        tiktok: meta.tiktok ?? rootOrActive.tiktok ?? '',
-                        facebook: meta.facebook ?? rootOrActive.facebook ?? '',
-                        instagram: meta.instagram ?? rootOrActive.instagram ?? '',
-                        linkedin: meta.linkedin ?? rootOrActive.linkedin ?? ''
-                    });
-
+                    state.person = resolved.person;
                     renderAll();
                     syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Autenticado Nostr';
                 } else {
