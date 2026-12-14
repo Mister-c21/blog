@@ -41,12 +41,13 @@
             touch-action: manipulation;
         }
 
-        /* ===== CARD 3D (estilo app) ===== */
+        /* ===== CARD 3D (estilo app - fluidez corporativa) ===== */
         .perspective-container {
-            perspective: 1100px;
+            perspective: 1200px;
             perspective-origin: 50% 50%;
             transform-style: preserve-3d;
             touch-action: none;
+            -webkit-tap-highlight-color: transparent;
         }
 
         .card-3d-scene {
@@ -64,8 +65,7 @@
             -webkit-transform-style: preserve-3d;
             transform-origin: 50% 50%;
             will-change: transform, box-shadow;
-            transition: transform 0.12s ease-out, box-shadow 0.2s ease;
-            animation: card-float 5.5s ease-in-out infinite;
+            animation: card-float 6.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
             border-radius: 1.35rem;
             box-shadow:
                 0 18px 40px -14px rgba(109, 40, 217, 0.28),
@@ -73,22 +73,18 @@
                 0 0 0 1px rgba(255, 255, 255, 0.55) inset;
         }
 
-        .card-3d-wrapper.is-tilting {
-            animation: none !important;
-            transition: none;
-        }
-
+        .card-3d-wrapper.is-tilting,
         .card-3d-wrapper.is-resetting {
             animation: none !important;
-            transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.45s ease;
+            transition: none !important;
         }
 
         @keyframes card-float {
             0%, 100% {
-                transform: translateY(0) rotateX(2deg) rotateY(-3deg);
+                transform: translate3d(0, 0, 0) rotateX(1.6deg) rotateY(-2.4deg);
             }
             50% {
-                transform: translateY(-10px) rotateX(-2deg) rotateY(3deg);
+                transform: translate3d(0, -8px, 0) rotateX(-1.6deg) rotateY(2.4deg);
             }
         }
 
@@ -140,14 +136,14 @@
             pointer-events: none;
             mix-blend-mode: soft-light;
             opacity: 0;
-            transition: opacity 0.25s ease;
+            will-change: opacity, background;
             z-index: 20;
             background: radial-gradient(
                 circle at var(--glare-x, 50%) var(--glare-y, 50%),
                 rgba(255, 255, 255, 0.98) 0%,
-                rgba(255, 255, 255, 0.55) 18%,
-                rgba(167, 139, 250, 0.36) 36%,
-                rgba(124, 58, 237, 0.14) 55%,
+                rgba(255, 255, 255, 0.52) 18%,
+                rgba(167, 139, 250, 0.34) 36%,
+                rgba(124, 58, 237, 0.12) 55%,
                 transparent 75%
             );
         }
@@ -1444,56 +1440,103 @@
             }
         }
 
-        /* ===== Interação 3D do card (tilt + reflexo + sombra dinâmica) ===== */
+        /* ===== Interação 3D do card (fluidez framerate-independent) ===== */
         function setupCard3D() {
             const card = document.getElementById('card');
             const container = document.getElementById('card-tilt-container');
             if (!card || !container) return;
 
             const glares = card.querySelectorAll('.glare-overlay');
-            const maxTilt = 20;
+            const maxTilt = 19;
             const maxLift = 14;
+
             let rect = null;
             let raf = 0;
-            let resetTimer = null;
+            let lastTime = 0;
+            let active = false;
+
             let targetX = 0;
             let targetY = 0;
+            let targetScale = 1;
+            let targetLift = 0;
+            let targetGlareX = 50;
+            let targetGlareY = 50;
+            let targetGlareOpacity = 0;
+
             let currentX = 0;
             let currentY = 0;
-            let active = false;
+            let currentScale = 1;
+            let currentLift = 0;
+            let currentGlareX = 50;
+            let currentGlareY = 50;
+            let currentGlareOpacity = 0;
 
             const updateRect = () => {
                 rect = container.getBoundingClientRect();
             };
 
-            const applyTransform = () => {
-                raf = 0;
-                const ease = active ? 0.22 : 0.14;
-                currentX += (targetX - currentX) * ease;
-                currentY += (targetY - currentY) * ease;
+            const step = (now) => {
+                if (!lastTime) lastTime = now;
+                const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+                lastTime = now;
 
-                const rotateX = currentY;
-                const rotateY = currentX;
-                const lift = active ? maxLift : 0;
-                const scale = active ? 1.04 : 1;
+                const lambda = active ? 22 : 11;
+                const factor = 1 - Math.exp(-lambda * dt);
 
+                currentX += (targetX - currentX) * factor;
+                currentY += (targetY - currentY) * factor;
+                currentScale += (targetScale - currentScale) * factor;
+                currentLift += (targetLift - currentLift) * factor;
+                currentGlareX += (targetGlareX - currentGlareX) * factor;
+                currentGlareY += (targetGlareY - currentGlareY) * factor;
+                currentGlareOpacity += (targetGlareOpacity - currentGlareOpacity) * (1 - Math.exp(-16 * dt));
+
+                const ty = (-currentLift * 0.35).toFixed(3);
                 card.style.transform =
-                    `translateY(${(-lift * 0.35).toFixed(2)}px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) scale3d(${scale}, ${scale}, ${scale})`;
+                    `translate3d(0, ${ty}px, 0) rotateX(${currentY.toFixed(3)}deg) rotateY(${currentX.toFixed(3)}deg) scale3d(${currentScale.toFixed(4)}, ${currentScale.toFixed(4)}, ${currentScale.toFixed(4)})`;
 
-                const shadowX = (-rotateY * 0.9).toFixed(1);
-                const shadowY = (14 + rotateX * 0.7).toFixed(1);
-                const blur = (30 + Math.abs(rotateX) + Math.abs(rotateY)).toFixed(0);
+                const shadowX = (-currentX * 0.85).toFixed(1);
+                const shadowY = (14 + currentY * 0.65 + currentLift * 0.35).toFixed(1);
+                const blur = (30 + Math.abs(currentX) + Math.abs(currentY)).toFixed(0);
                 card.style.boxShadow =
                     `${shadowX}px ${shadowY}px ${blur}px -10px rgba(109, 40, 217, 0.34),` +
                     ` 0 10px 22px -12px rgba(15, 23, 42, 0.22),` +
                     ` 0 0 0 1px rgba(255, 255, 255, 0.6) inset`;
 
-                if (active || Math.abs(targetX - currentX) > 0.05 || Math.abs(targetY - currentY) > 0.05) {
-                    raf = requestAnimationFrame(applyTransform);
-                } else if (!active) {
+                glares.forEach(g => {
+                    g.style.opacity = currentGlareOpacity.toFixed(3);
+                    g.style.setProperty('--glare-x', `${currentGlareX.toFixed(1)}%`);
+                    g.style.setProperty('--glare-y', `${currentGlareY.toFixed(1)}%`);
+                });
+
+                const settled =
+                    !active &&
+                    Math.abs(targetX - currentX) < 0.015 &&
+                    Math.abs(targetY - currentY) < 0.015 &&
+                    Math.abs(targetScale - currentScale) < 0.0005 &&
+                    Math.abs(targetLift - currentLift) < 0.02 &&
+                    Math.abs(targetGlareOpacity - currentGlareOpacity) < 0.01;
+
+                if (!settled) {
+                    raf = requestAnimationFrame(step);
+                } else {
+                    raf = 0;
+                    lastTime = 0;
                     card.style.transform = '';
                     card.style.boxShadow = '';
                     card.classList.remove('is-resetting');
+                    glares.forEach(g => {
+                        g.style.opacity = '0';
+                        g.style.setProperty('--glare-x', '50%');
+                        g.style.setProperty('--glare-y', '50%');
+                    });
+                }
+            };
+
+            const ensureLoop = () => {
+                if (!raf) {
+                    lastTime = 0;
+                    raf = requestAnimationFrame(step);
                 }
             };
 
@@ -1506,41 +1549,33 @@
 
                 targetY = Math.max(-maxTilt, Math.min(maxTilt, -py * maxTilt));
                 targetX = Math.max(-maxTilt, Math.min(maxTilt, px * maxTilt));
+                targetGlareX = (x / rect.width) * 100;
+                targetGlareY = (y / rect.height) * 100;
+                targetGlareOpacity = 1;
+                targetScale = 1.038;
+                targetLift = maxLift;
 
-                const glareX = (x / rect.width) * 100;
-                const glareY = (y / rect.height) * 100;
-                glares.forEach(g => {
-                    g.style.opacity = '1';
-                    g.style.setProperty('--glare-x', `${glareX.toFixed(1)}%`);
-                    g.style.setProperty('--glare-y', `${glareY.toFixed(1)}%`);
-                });
-
-                if (!raf) raf = requestAnimationFrame(applyTransform);
+                ensureLoop();
             };
 
             const startTilt = () => {
-                clearTimeout(resetTimer);
                 active = true;
                 card.classList.add('is-tilting');
                 card.classList.remove('is-resetting');
                 updateRect();
+                ensureLoop();
             };
 
             const endTilt = () => {
                 active = false;
                 targetX = 0;
                 targetY = 0;
+                targetScale = 1;
+                targetLift = 0;
+                targetGlareOpacity = 0;
                 card.classList.remove('is-tilting');
                 card.classList.add('is-resetting');
-                glares.forEach(g => { g.style.opacity = '0'; });
-                if (!raf) raf = requestAnimationFrame(applyTransform);
-                resetTimer = setTimeout(() => {
-                    if (!active) {
-                        card.style.transform = '';
-                        card.style.boxShadow = '';
-                        card.classList.remove('is-resetting');
-                    }
-                }, 560);
+                ensureLoop();
             };
 
             // Mouse
