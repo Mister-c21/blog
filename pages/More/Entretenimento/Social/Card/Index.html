@@ -237,9 +237,14 @@
                                     </div>
 
                                     <div class="flex items-center justify-between gap-2">
-                                        <div class="flex items-center space-x-1.5 bg-white/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-white shadow-2xs inline-flex max-w-[230px]">
+                                        <div class="flex items-center space-x-1.5 bg-white/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-white shadow-2xs inline-flex max-w-[190px]">
                                             <i class="fa-solid fa-fingerprint text-[9px] text-blueviolet shrink-0"></i>
                                             <span id="card-npub-badge" class="font-mono font-semibold text-[9px] text-slate-700 truncate">npub...</span>
+                                        </div>
+
+                                        <div id="card-rank-badge" class="flex items-center space-x-1 bg-amber-500/15 backdrop-blur-md px-2.5 py-1 rounded-full border border-amber-500/25 shadow-2xs inline-flex shrink-0">
+                                            <i class="fa-solid fa-star text-[9px] text-amber-500"></i>
+                                            <span id="card-level-text" class="font-bold text-[9px] text-amber-800">Nível — • Rank —</span>
                                         </div>
                                     </div>
                                 </div>
@@ -298,6 +303,7 @@
                         <div class="min-w-0 flex-1">
                             <div id="panel-display-name" class="text-sm font-extrabold text-slate-900 tracking-wide uppercase truncate">CARREGANDO...</div>
                             <div id="panel-username" class="text-xs text-blueviolet font-semibold truncate mt-0.5">@usuario</div>
+                            <div id="panel-rank-info" class="text-[11px] font-bold text-amber-700 mt-1 truncate">Nível — • Rank — • 0 XP</div>
                         </div>
                     </div>
 
@@ -393,6 +399,8 @@
         import { hexToBytes } from 'https://esm.sh/@noble/hashes@1.4.0/utils';
 
         const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band', 'wss://relay.primal.net'];
+        const REWARDS_KIND = 30078;
+        const REWARDS_D_TAG = 'violet-rewards-v1';
         const ACTIVE_BRANCH_KEY = 'nostr_active_branch_id';
         const PRIVACY_KEY = 'nostr_privacy_prefs';
         const SCANNED_CONTACTS_KEY = 'lorespace_scanned_contacts';
@@ -411,12 +419,91 @@
             activeBranchId: localStorage.getItem(ACTIVE_BRANCH_KEY) || 'root',
             person: {},
             channels: [],
-            selectedChannelId: 'npub'
+            selectedChannelId: 'npub',
+            level: null,
+            xp: null,
+            rank: null
         };
 
         let html5QrCode = null;
         let scannerBusy = false;
         let scannedProfile = null;
+
+        function toNum(v, fallback) {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : fallback;
+        }
+
+        function sortRanking(rows) {
+            return rows.slice().sort((a, b) => {
+                if (b.level !== a.level) return b.level - a.level;
+                if (b.xp !== a.xp) return b.xp - a.xp;
+                return (b.updatedAt || 0) - (a.updatedAt || 0);
+            });
+        }
+
+        async function fetchRewardsRankForPubkey(targetPubkeyHex) {
+            if (!targetPubkeyHex) return { level: null, xp: null, rank: null };
+            const normalizedTarget = String(targetPubkeyHex).toLowerCase();
+            const events = await pool.querySync(RELAYS, {
+                kinds: [REWARDS_KIND],
+                '#d': [REWARDS_D_TAG],
+                limit: 200
+            });
+
+            const byAuthor = new Map();
+
+            (events || []).forEach(ev => {
+                if (!ev || !ev.pubkey || !ev.content) return;
+                let data = null;
+                try {
+                    data = JSON.parse(ev.content);
+                } catch (_) {
+                    return;
+                }
+                if (!data || data.v !== 1) return;
+
+                const level = Math.max(1, Math.floor(toNum(data.level, 1)));
+                const xp = Math.max(0, toNum(data.xp, 0));
+                const updatedAt = toNum(data.updatedAt, (ev.created_at || 0) * 1000);
+                const pk = String(ev.pubkey).toLowerCase();
+
+                const prev = byAuthor.get(pk);
+                if (!prev || updatedAt >= prev.updatedAt || (ev.created_at || 0) >= (prev.created_at || 0)) {
+                    byAuthor.set(pk, {
+                        pubkey: pk,
+                        level,
+                        xp,
+                        updatedAt,
+                        created_at: ev.created_at || 0
+                    });
+                }
+            });
+
+            const sorted = sortRanking(Array.from(byAuthor.values()));
+            const idx = sorted.findIndex(r => r.pubkey === normalizedTarget);
+            if (idx === -1) {
+                return { level: null, xp: null, rank: null };
+            }
+            return {
+                level: sorted[idx].level,
+                xp: sorted[idx].xp,
+                rank: idx + 1
+            };
+        }
+
+        function renderRankUI() {
+            const levelEl = document.getElementById('card-level-text');
+            const panelRankEl = document.getElementById('panel-rank-info');
+            if (!state.sessionActive || state.rank === null || state.level === null) {
+                if (levelEl) levelEl.textContent = 'Nível — • Rank —';
+                if (panelRankEl) panelRankEl.textContent = 'Nível — • Rank — • 0 XP';
+                return;
+            }
+            const xpVal = Number.isFinite(Number(state.xp)) ? Number(state.xp) : 0;
+            if (levelEl) levelEl.textContent = `Nível ${state.level} • Rank #${state.rank}`;
+            if (panelRankEl) panelRankEl.textContent = `Nível ${state.level} • Rank #${state.rank} • ${xpVal.toLocaleString()} XP`;
+        }
 
         function showToast(msg) {
             const toast = document.getElementById('toast');
@@ -775,6 +862,7 @@
                 document.getElementById('panel-avatar-fallback').style.display = 'flex';
                 document.getElementById('branch-pills-bar').innerHTML = '';
                 renderContactInfoList({});
+                renderRankUI();
                 state.channels = [];
                 return;
             }
@@ -836,6 +924,7 @@
             }
 
             renderContactInfoList(state.person);
+            renderRankUI();
             state.channels = buildChannels(state.person, state.npub, username);
             renderBranchPills();
         }
@@ -1110,12 +1199,26 @@
             const authenticated = await authenticateSessionUser();
 
             if (!authenticated || !state.pubkeyHex) {
+                state.level = null;
+                state.xp = null;
+                state.rank = null;
                 syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem autenticação';
                 renderAll();
                 return;
             }
 
             renderAll();
+
+            const rankPromise = fetchRewardsRankForPubkey(state.pubkeyHex)
+                .then(rankData => {
+                    state.level = rankData.level;
+                    state.xp = rankData.xp;
+                    state.rank = rankData.rank;
+                    renderRankUI();
+                })
+                .catch(e => {
+                    console.warn('Erro ao buscar nível/rank na rede:', e);
+                });
 
             try {
                 const events = await pool.querySync(RELAYS, { kinds: [0], authors: [state.pubkeyHex], limit: 5 });
@@ -1149,6 +1252,8 @@
                 renderAll();
                 syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Erro nos relays';
             }
+
+            await rankPromise;
         }
 
         /* ===== Interação 3D do card (fluidez framerate-independent) ===== */
