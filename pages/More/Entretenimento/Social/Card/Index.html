@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LoreSpace - Card</title>
+    <title>LoreSpace - Card de Contato Nostr</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
@@ -226,25 +226,20 @@
                                                 <span id="card-category-badge" class="px-2 py-0.5 rounded-full bg-blueviolet/10 text-blueviolet text-[10px] font-bold">NOSTR ID</span>
                                                 <span id="card-branch-label">Principal</span>
                                             </span>
-                                            <span id="card-sync-status" class="text-blueviolet font-mono font-bold text-[10px] flex items-center gap-1">
-                                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                                Autenticando...
+                                            <span id="card-level-value" class="text-blueviolet font-mono font-bold text-[10px] flex items-center gap-1">
+                                                <i class="fa-solid fa-star text-amber-500 text-[9px]"></i>
+                                                Nível —
                                             </span>
                                         </div>
                                         <div class="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
-                                            <div class="h-full bg-gradient-to-r from-blueviolet to-fuchsia-500 rounded-full w-full"></div>
+                                            <div id="card-level-progress" class="h-full bg-gradient-to-r from-blueviolet to-fuchsia-500 rounded-full transition-all duration-300" style="width: 0%;"></div>
                                         </div>
                                     </div>
 
                                     <div class="flex items-center justify-between gap-2">
-                                        <div class="flex items-center space-x-1.5 bg-white/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-white shadow-2xs inline-flex max-w-[190px]">
+                                        <div class="flex items-center space-x-1.5 bg-white/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-white shadow-2xs inline-flex max-w-[230px]">
                                             <i class="fa-solid fa-fingerprint text-[9px] text-blueviolet shrink-0"></i>
                                             <span id="card-npub-badge" class="font-mono font-semibold text-[9px] text-slate-700 truncate">npub...</span>
-                                        </div>
-
-                                        <div id="card-rank-badge" class="flex items-center space-x-1 bg-amber-500/15 backdrop-blur-md px-2.5 py-1 rounded-full border border-amber-500/25 shadow-2xs inline-flex shrink-0">
-                                            <i class="fa-solid fa-star text-[9px] text-amber-500"></i>
-                                            <span id="card-level-text" class="font-bold text-[9px] text-amber-800">Nível — • Rank —</span>
                                         </div>
                                     </div>
                                 </div>
@@ -303,7 +298,15 @@
                         <div class="min-w-0 flex-1">
                             <div id="panel-display-name" class="text-sm font-extrabold text-slate-900 tracking-wide uppercase truncate">CARREGANDO...</div>
                             <div id="panel-username" class="text-xs text-blueviolet font-semibold truncate mt-0.5">@usuario</div>
-                            <div id="panel-rank-info" class="text-[11px] font-bold text-amber-700 mt-1 truncate">Nível — • Rank — • 0 XP</div>
+                            <div class="mt-2 space-y-1">
+                                <div class="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                                    <span>Nível</span>
+                                    <span id="panel-level-value" class="font-mono text-blueviolet">—</span>
+                                </div>
+                                <div class="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
+                                    <div id="panel-level-progress" class="h-full bg-gradient-to-r from-blueviolet to-fuchsia-500 rounded-full transition-all duration-300" style="width: 0%;"></div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -492,17 +495,35 @@
             };
         }
 
+        function computeLevelProgressPercent(level, xp) {
+            if (!Number.isFinite(level) || level < 1) return 0;
+            const safeXp = Math.max(0, Number.isFinite(xp) ? xp : 0);
+            const xpPerLevel = 100;
+            const currentLevelFloor = (level - 1) * xpPerLevel;
+            const progress = ((safeXp - currentLevelFloor) / xpPerLevel) * 100;
+            if (!Number.isFinite(progress)) return Math.min(100, Math.max(8, level * 10));
+            return Math.min(100, Math.max(6, progress));
+        }
+
         function renderRankUI() {
-            const levelEl = document.getElementById('card-level-text');
-            const panelRankEl = document.getElementById('panel-rank-info');
-            if (!state.sessionActive || state.rank === null || state.level === null) {
-                if (levelEl) levelEl.textContent = 'Nível — • Rank —';
-                if (panelRankEl) panelRankEl.textContent = 'Nível — • Rank — • 0 XP';
+            const cardValEl = document.getElementById('card-level-value');
+            const cardBarEl = document.getElementById('card-level-progress');
+            const panelValEl = document.getElementById('panel-level-value');
+            const panelBarEl = document.getElementById('panel-level-progress');
+
+            if (!state.sessionActive || state.level === null) {
+                if (cardValEl) cardValEl.innerHTML = `<i class="fa-solid fa-star text-amber-500 text-[9px]"></i>Nível —`;
+                if (cardBarEl) cardBarEl.style.width = '0%';
+                if (panelValEl) panelValEl.textContent = '—';
+                if (panelBarEl) panelBarEl.style.width = '0%';
                 return;
             }
-            const xpVal = Number.isFinite(Number(state.xp)) ? Number(state.xp) : 0;
-            if (levelEl) levelEl.textContent = `Nível ${state.level} • Rank #${state.rank}`;
-            if (panelRankEl) panelRankEl.textContent = `Nível ${state.level} • Rank #${state.rank} • ${xpVal.toLocaleString()} XP`;
+
+            const pct = computeLevelProgressPercent(state.level, state.xp);
+            if (cardValEl) cardValEl.innerHTML = `<i class="fa-solid fa-star text-amber-500 text-[9px]"></i>Nível ${state.level}`;
+            if (cardBarEl) cardBarEl.style.width = `${pct}%`;
+            if (panelValEl) panelValEl.textContent = `${state.level}`;
+            if (panelBarEl) panelBarEl.style.width = `${pct}%`;
         }
 
         function showToast(msg) {
@@ -1195,14 +1216,14 @@
         };
 
         async function loadNostrProfileAndTree() {
-            const syncBadge = document.getElementById('card-sync-status');
+            const syncBadge = document.getElementById('card-level-value');
             const authenticated = await authenticateSessionUser();
 
             if (!authenticated || !state.pubkeyHex) {
                 state.level = null;
                 state.xp = null;
                 state.rank = null;
-                syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem autenticação';
+                if (syncBadge) syncBadge.innerHTML = '<i class="fa-solid fa-star text-amber-500 text-[9px]"></i>Sem sessão';
                 renderAll();
                 return;
             }
@@ -1242,15 +1263,12 @@
 
                     state.person = resolved.person;
                     renderAll();
-                    syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Autenticado Nostr';
                 } else {
                     renderAll();
-                    syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Sem evento kind:0';
                 }
             } catch (e) {
                 console.warn('Erro ao buscar perfil Nostr:', e);
                 renderAll();
-                syncBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Erro nos relays';
             }
 
             await rankPromise;
