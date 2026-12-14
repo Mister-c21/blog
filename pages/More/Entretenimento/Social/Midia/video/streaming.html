@@ -550,6 +550,97 @@ const TMDB_LANGUAGE = 'pt-BR';
 const EMBED_BASE = 'https://myembed.biz';
 const LEGAL_TERMS_VERSION = 'lorespace-legal-terms-v1';
 
+// --- SISTEMA DE CACHE DAS APIS (TMDB & WIKIPEDIA) ---
+const LP_API_CACHE_PREFIX = 'lp_api_cache_v1:';
+const LP_API_CACHE_TTL = {
+    catalog: 30 * 60 * 1000,      // 30 min para descoberta/catálogos/buscas TMDB
+    details: 6 * 60 * 60 * 1000,     // 6h para detalhes de título, vídeos e temporadas TMDB
+    wiki: 12 * 60 * 60 * 1000       // 12h para consultas e artigos da Wikipédia
+};
+const _lpMemoryCache = new Map();
+const _lpInflightRequests = new Map();
+
+function getApiCacheTtl(bucket){
+    return LP_API_CACHE_TTL[bucket] || (30 * 60 * 1000);
+}
+
+function readApiCache(key){
+    const now = Date.now();
+    const mem = _lpMemoryCache.get(key);
+    if(mem){
+        if(mem.expiresAt > now) return mem.value;
+        _lpMemoryCache.delete(key);
+    }
+    try{
+        const raw = localStorage.getItem(LP_API_CACHE_PREFIX + key);
+        if(!raw) return null;
+        const parsed = JSON.parse(raw);
+        if(!parsed || typeof parsed.expiresAt !== 'number' || parsed.expiresAt <= now){
+            localStorage.removeItem(LP_API_CACHE_PREFIX + key);
+            return null;
+        }
+        _lpMemoryCache.set(key, parsed);
+        return parsed.value;
+    }catch(_){
+        return null;
+    }
+}
+
+function writeApiCache(key, value, ttlMs){
+    const entry = {
+        value,
+        expiresAt: Date.now() + Math.max(1000, Number(ttlMs) || (30 * 60 * 1000))
+    };
+    _lpMemoryCache.set(key, entry);
+    try{
+        localStorage.setItem(LP_API_CACHE_PREFIX + key, JSON.stringify(entry));
+    }catch(_){
+        // Se localStorage atingir cota, limpa entradas expiradas ou antigas do cache da API
+        try{
+            const now = Date.now();
+            const cacheKeys = [];
+            for(let i = 0; i < localStorage.length; i++){
+                const k = localStorage.key(i);
+                if(k && k.startsWith(LP_API_CACHE_PREFIX)) cacheKeys.push(k);
+            }
+            for(const k of cacheKeys){
+                try{
+                    const item = JSON.parse(localStorage.getItem(k) || 'null');
+                    if(!item || item.expiresAt <= now) localStorage.removeItem(k);
+                }catch(_){
+                    localStorage.removeItem(k);
+                }
+            }
+            localStorage.setItem(LP_API_CACHE_PREFIX + key, JSON.stringify(entry));
+        }catch(__){}
+    }
+}
+
+async function cachedFetchJson(cacheKey, bucket, fetcherFn){
+    const cached = readApiCache(cacheKey);
+    if(cached !== null && cached !== undefined) return cached;
+
+    if(_lpInflightRequests.has(cacheKey)){
+        return _lpInflightRequests.get(cacheKey);
+    }
+
+    const promise = (async()=>{
+        try{
+            const data = await fetcherFn();
+            if(data !== null && data !== undefined){
+                writeApiCache(cacheKey, data, getApiCacheTtl(bucket));
+            }
+            return data;
+        }finally{
+            _lpInflightRequests.delete(cacheKey);
+        }
+    })();
+
+    _lpInflightRequests.set(cacheKey, promise);
+    return promise;
+}
+// --- FIM DO SISTEMA DE CACHE DAS APIS ---
+
 const STREAMING_PLATFORMS = [
     { name: 'Netflix', url: q => `https://www.netflix.com/search?q=${encodeURIComponent(q)}` },
     { name: 'Prime Video', url: q => `https://www.primevideo.com/search/ref=atv_nb_sr?phrase=${encodeURIComponent(q)}` },
@@ -749,8 +840,7 @@ function buildTmdbQueryString(params={}){
     return parts.join('&');
 }
 
-async function tmdbFetch(endpoint,params={}){
-    const {headers,apiKeyParam}=getAuthConfig();
+async function tmdbFetch(endpoint,params={},cacheBucket='catalog'){
     const extraQuery=typeof params==='string'
         ?(params.startsWith('&')?params:(params?`&${params}`:''))
         :(()=>{
@@ -758,14 +848,18 @@ async function tmdbFetch(endpoint,params={}){
             return qs?`&${qs}`:'';
         })();
     const separator=endpoint.includes('?')?'&':'?';
-    const url=`${TMDB_BASE}${endpoint}${separator}language=${encodeURIComponent(TMDB_LANGUAGE)}${extraQuery}${apiKeyParam}`;
+    const relativeKey=`tmdb:${endpoint}${separator}language=${TMDB_LANGUAGE}${extraQuery}`;
 
-    const response=await fetch(url,{method:'GET',headers});
-    if(!response.ok){
-        const errData=await response.json().catch(()=>({}));
-        throw new Error(errData.status_message||errData.message||`Erro HTTP ${response.status}`);
-    }
-    return response.json();
+    return cachedFetchJson(relativeKey,cacheBucket,async()=>{
+        const {headers,apiKeyParam}=getAuthConfig();
+        const url=`${TMDB_BASE}${endpoint}${separator}language=${encodeURIComponent(TMDB_LANGUAGE)}${extraQuery}${apiKeyParam}`;
+        const response=await fetch(url,{method:'GET',headers});
+        if(!response.ok){
+            const errData=await response.json().catch(()=>({}));
+            throw new Error(errData.status_message||errData.message||`Erro HTTP ${response.status}`);
+        }
+        return response.json();
+    });
 }
 
 function getTodayIsoDate(){
@@ -829,9 +923,9 @@ async function fetchTmdbProviderCatalog(providerKey){
     try{
         if(providerKey==='filme'){
             const [m1,m2,tAll]=await Promise.all([
-                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1}),
-                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:2}),
-                tmdbFetch('/trending/all/week',{include_adult:'false',page:1})
+                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:2},'catalog'),
+                tmdbFetch('/trending/all/week',{include_adult:'false',page:1},'catalog')
             ]);
             const trendingMixed=(tAll.results||[]).filter(r=>r&&(r.media_type==='movie'||r.media_type==='tv')&&isTmdbItemReleased(r,r.media_type==='movie'?'movies':'series'));
             const list=[
@@ -853,9 +947,9 @@ async function fetchTmdbProviderCatalog(providerKey){
             });
         }else if(providerKey==='anime'){
             const [a1,a2,mAnim]=await Promise.all([
-                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:1}),
-                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:2}),
-                tmdbFetch('/discover/movie',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:1})
+                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:2},'catalog'),
+                tmdbFetch('/discover/movie',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:1},'catalog')
             ]);
             const seen=new Set();
             prov.series=[];
@@ -874,9 +968,9 @@ async function fetchTmdbProviderCatalog(providerKey){
             });
         }else if(providerKey==='dorama'){
             const [d1,d2,mKor]=await Promise.all([
-                tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:1}),
-                tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:2}),
-                tmdbFetch('/discover/movie',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:1})
+                tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:2},'catalog'),
+                tmdbFetch('/discover/movie',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:1},'catalog')
             ]);
             const seen=new Set();
             prov.series=[];
@@ -895,10 +989,10 @@ async function fetchTmdbProviderCatalog(providerKey){
             });
         }else{
             const [s1,s2,m1,tAll]=await Promise.all([
-                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:1}),
-                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:2}),
-                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1}),
-                tmdbFetch('/trending/all/week',{include_adult:'false',page:1})
+                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:2},'catalog'),
+                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/trending/all/week',{include_adult:'false',page:1},'catalog')
             ]);
             const seen=new Set();
             prov.series=[];
@@ -932,7 +1026,7 @@ async function fetchTmdbFullDetails(item){
     const tmdbId=item.tmdbId||parseTmdbIdFromDTag(item._dTag);
     if(!tmdbId)return item;
     const endpoint=isMovie?`/movie/${tmdbId}`:`/tv/${tmdbId}`;
-    const details=await tmdbFetch(endpoint);
+    const details=await tmdbFetch(endpoint,{},'details');
     const typeLabel=providerData[item.provider]?.name||(isMovie?'Filme':'Série');
 
     const enriched={
@@ -971,7 +1065,7 @@ async function fetchTmdbFullDetails(item){
 
 async function fetchTmdbSeasonEpisodes(tmdbId,seasonNumber){
     try{
-        const data=await tmdbFetch(`/tv/${tmdbId}/season/${seasonNumber}`);
+        const data=await tmdbFetch(`/tv/${tmdbId}/season/${seasonNumber}`,{},'details');
         const allEps=(data.episodes||[]).filter(ep=>Number(ep.episode_number)>0);
         const allowedCount=getQuarterCount(allEps.length);
         const map={};
@@ -990,7 +1084,7 @@ async function resolveTrailerEmbedUrl(tmdbId,isMovie,title){
     if(tmdbId){
         try{
             const endpoint=isMovie?`/movie/${tmdbId}/videos`:`/tv/${tmdbId}/videos`;
-            const data=await tmdbFetch(endpoint);
+            const data=await tmdbFetch(endpoint,{},'details');
             const vids=Array.isArray(data?.results)?data.results.filter(v=>String(v.site||'').toLowerCase()==='youtube'&&v.key):[];
             const pick=
                 vids.find(v=>String(v.type||'').toLowerCase()==='trailer'&&v.official)||
@@ -1279,7 +1373,7 @@ async function resolveSharedCatalogItem(play,playName,provider){
         if(prov)item=window.__lpMediaIndex['name:'+prov+'|'+playName]||null;
         if(!item){
             try{
-                const res=await tmdbFetch('/search/multi',{query:playName});
+                const res=await tmdbFetch('/search/multi',{query:playName},'catalog');
                 const hit=(res.results||[]).find(r=>(r.media_type==='tv'||r.media_type==='movie')&&isTmdbItemReleased(r,r.media_type==='movie'?'movies':'series'));
                 if(hit)item=mapTmdbItemToEntry(hit,hit.media_type==='movie'?'movies':'series',prov||currentProvider);
             }catch(_){}
@@ -1415,15 +1509,23 @@ function stripHtmlTags(html){
 }
 
 async function wikiApiFetch(lang,paramsObj){
-    const qs=new URLSearchParams({
-        action:'query',
-        format:'json',
-        origin:'*',
-        ...paramsObj
+    const orderedEntries=Object.entries(paramsObj||{})
+        .filter(([,v])=>v!==undefined&&v!==null&&v!=='')
+        .sort(([a],[b])=>a.localeCompare(b));
+    const canonicalQs=new URLSearchParams(orderedEntries).toString();
+    const cacheKey=`wiki:${lang}:${canonicalQs}`;
+
+    return cachedFetchJson(cacheKey,'wiki',async()=>{
+        const qs=new URLSearchParams({
+            action:'query',
+            format:'json',
+            origin:'*',
+            ...paramsObj
+        });
+        const res=await fetch(`https://${lang}.wikipedia.org/w/api.php?${qs.toString()}`);
+        if(!res.ok)throw new Error(`Wiki HTTP ${res.status}`);
+        return res.json();
     });
-    const res=await fetch(`https://${lang}.wikipedia.org/w/api.php?${qs.toString()}`);
-    if(!res.ok)throw new Error(`Wiki HTTP ${res.status}`);
-    return res.json();
 }
 
 function extractInfoboxOrTextFacts(wikitext,extractText,fullItem){
@@ -2054,7 +2156,7 @@ async function searchTmdbCatalog(query){
     const q=(query||'').trim();
     if(!q){tmdbSearchResults=[];renderCatalog();return}
     try{
-        const res=await tmdbFetch('/search/multi',{query:q,include_adult:'false',page:1});
+        const res=await tmdbFetch('/search/multi',{query:q,include_adult:'false',page:1},'catalog');
         tmdbSearchResults=(res.results||[])
             .filter(r=>(r.media_type==='tv'||r.media_type==='movie')&&isTmdbItemReleased(r,r.media_type==='movie'?'movies':'series'))
             .map(r=>{
