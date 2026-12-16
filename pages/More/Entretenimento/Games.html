@@ -205,21 +205,6 @@
 
         <section id="section-jogos" class="space-y-8">
             <div id="tab-content-explorar" class="space-y-8">
-                <div class="relative w-full rounded-3xl overflow-hidden bg-slate-900 shadow-xl text-white group">
-                    <div id="carousel-slides" class="relative h-64 sm:h-80 md:h-96 w-full">
-                        <div class="carousel-slide absolute inset-0 transition-opacity duration-700 opacity-100 flex items-end p-6 sm:p-10" style="background: linear-gradient(to top, rgba(15,23,42,0.95) 10%, rgba(15,23,42,0.3) 60%), url('https://images.unsplash.com/photo-1511512578047-dfb367046420?auto=format&fit=crop&w=1200&q=80') center/cover;">
-                            <div class="max-w-xl space-y-3">
-                                <span class="px-3 py-1 rounded-full bg-violetAccent text-white text-xs font-bold tracking-wide uppercase">Jogo da Web</span>
-                                <h2 class="text-2xl sm:text-4xl font-extrabold tracking-tight">Pixel Runner Canvas</h2>
-                                <p class="text-xs sm:text-sm text-slate-200 line-clamp-2">Jogo leve criado em WebGL/Canvas instantâneo para jogar pelo navegador.</p>
-                                <button type="button" onclick="launchDemoCanvas()" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-violetAccent hover:bg-violet-700 text-white font-bold text-sm shadow-lg shadow-violetAccent/30 transition-all transform active:scale-95">
-                                    <i class="fa-solid fa-gamepad text-xs"></i> Iniciar Web Game
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
                 <div class="relative w-full max-w-2xl mx-auto">
                     <div class="relative flex items-center">
                         <i class="fa-solid fa-magnifying-glass absolute left-4 text-slate-400"></i>
@@ -608,7 +593,6 @@
             </button>
         </div>
         <iframe id="web-game-frame" class="hidden flex-1" sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-forms" allow="gamepad; fullscreen"></iframe>
-        <canvas id="game-canvas" width="800" height="400" class="hidden w-full h-full object-contain bg-slate-950"></canvas>
     </div>
 
     <div id="cloud-modal" class="fixed inset-0 bg-black z-[100] hidden w-screen h-screen flex flex-col">
@@ -649,7 +633,6 @@
         let activeMeusTab = 'salvos';
         let temporaryCoverUrl = DEFAULT_COVER;
         let temporaryCoverFile = null;
-        let canvasInterval = null;
         let ejsScriptLoading = false;
         let isLoadingGames = true;
         let activeBlobUrls = [];
@@ -1871,14 +1854,6 @@
             activeBlobUrls = [];
         }
 
-        function launchDemoCanvas() {
-            document.getElementById('web-game-modal').classList.remove('hidden');
-            document.getElementById('web-game-title').innerText = 'Pixel Runner Canvas';
-            document.getElementById('web-game-frame').classList.add('hidden');
-            document.getElementById('game-canvas').classList.remove('hidden');
-            initCanvasRunner();
-        }
-
         async function resolvePlayableUrl(game, statusCb) {
             if (!game) return null;
             if (typeof window.resolveGameFileUrl === 'function') {
@@ -1893,20 +1868,16 @@
             document.getElementById('web-game-modal').classList.remove('hidden');
             document.getElementById('web-game-title').innerText = game.title || 'Jogo Web';
             const frame = document.getElementById('web-game-frame');
-            const canvas = document.getElementById('game-canvas');
 
             try {
                 const url = await resolvePlayableUrl(game, (m) => triggerToast(m));
                 if (url) {
-                    canvas.classList.add('hidden');
-                    if (canvasInterval) clearInterval(canvasInterval);
                     frame.classList.remove('hidden');
                     frame.src = url;
                 } else {
                     frame.classList.add('hidden');
                     frame.src = '';
-                    canvas.classList.remove('hidden');
-                    initCanvasRunner();
+                    triggerToast('Este jogo web não possui arquivo/URL na rede.');
                 }
             } catch (e) {
                 console.error(e);
@@ -1919,41 +1890,7 @@
             const frame = document.getElementById('web-game-frame');
             frame.src = '';
             frame.classList.add('hidden');
-            if (canvasInterval) clearInterval(canvasInterval);
-            document.getElementById('game-canvas').classList.add('hidden');
             revokeActiveBlobs();
-        }
-
-        function initCanvasRunner() {
-            const canvas = document.getElementById('game-canvas');
-            const ctx = canvas.getContext('2d');
-            let player = { x: 50, y: 310, w: 32, h: 32, dy: 0, jumping: false };
-            let obstacle = { x: 800, w: 28, h: 40, speed: 6 };
-            let score = 0;
-            function jump() {
-                if (!player.jumping) { player.dy = -12; player.jumping = true; }
-            }
-            canvas.onclick = jump;
-            window.onkeydown = (e) => { if (e.code === 'Space') jump(); };
-            if (canvasInterval) clearInterval(canvasInterval);
-            canvasInterval = setInterval(() => {
-                ctx.fillStyle = '#0F172A';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.fillStyle = '#334155';
-                ctx.fillRect(0, 342, canvas.width, 58);
-                player.dy += 0.5;
-                player.y += player.dy;
-                if (player.y >= 310) { player.y = 310; player.dy = 0; player.jumping = false; }
-                ctx.fillStyle = '#7C3AED';
-                ctx.fillRect(player.x, player.y, player.w, player.h);
-                obstacle.x -= obstacle.speed;
-                if (obstacle.x < -30) { obstacle.x = 800; score += 10; obstacle.speed += 0.2; }
-                ctx.fillStyle = '#F43F5E';
-                ctx.fillRect(obstacle.x, 302, obstacle.w, obstacle.h);
-                ctx.fillStyle = '#FFFFFF';
-                ctx.font = '16px Plus Jakarta Sans';
-                ctx.fillText(`Pontuação: ${score}`, 24, 36);
-            }, 1000 / 60);
         }
 
         async function launchConsoleGameById(id) {
