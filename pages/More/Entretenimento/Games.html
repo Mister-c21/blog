@@ -403,7 +403,7 @@
                         </div>
                         <div>
                             <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Postar na Comunidade</h3>
-                            <p class="text-[11px] text-slate-500">Vincule o jogo, escolha o tipo e anexe 1 imagem ou vídeo de até 1 min.</p>
+                            <p class="text-[11px] text-slate-500">Vincule o jogo, escolha o tipo e anexe 1 imagem ou link do YouTube.</p>
                         </div>
                     </div>
                     <button type="button" onclick="closeCommunityModal('postar')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center">
@@ -435,17 +435,37 @@
                     <textarea id="comm-post-text" rows="4" placeholder="Escreva sua dica, novidade, teoria de lore ou opinião sobre o jogo..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-violetAccent resize-none"></textarea>
 
                     <div class="space-y-2">
-                        <label class="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 hover:border-violetAccent bg-slate-50/60 cursor-pointer transition-all">
-                            <span class="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                                <i class="fa-solid fa-photo-film text-violetAccent"></i>
-                                <span id="comm-media-label">Anexar 1 imagem ou vídeo (máx. 1 min)</span>
-                            </span>
-                            <span class="text-[10px] font-bold text-violetAccent uppercase">Mídia</span>
-                            <input type="file" id="comm-post-media" accept="image/*,video/*" class="hidden" onchange="handleCommunityMediaSelection(this)">
-                        </label>
+                        <div class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+                            <button type="button" id="comm-media-tab-image" onclick="switchCommunityMediaSource('image')" class="flex-1 py-1.5 rounded-lg bg-white text-violetAccent shadow-2xs text-[11px] font-bold transition-all flex items-center justify-center gap-1.5">
+                                <i class="fa-regular fa-image"></i> Imagem
+                            </button>
+                            <button type="button" id="comm-media-tab-youtube" onclick="switchCommunityMediaSource('youtube')" class="flex-1 py-1.5 rounded-lg text-slate-600 text-[11px] font-semibold transition-all flex items-center justify-center gap-1.5">
+                                <i class="fa-brands fa-youtube text-red-600"></i> Vídeo do YouTube
+                            </button>
+                        </div>
+
+                        <div id="comm-media-source-image">
+                            <label class="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 hover:border-violetAccent bg-slate-50/60 cursor-pointer transition-all">
+                                <span class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                                    <i class="fa-regular fa-image text-violetAccent"></i>
+                                    <span id="comm-media-label">Anexar 1 imagem (PNG, JPG, WEBP)</span>
+                                </span>
+                                <span class="text-[10px] font-bold text-violetAccent uppercase">Imagem</span>
+                                <input type="file" id="comm-post-media" accept="image/*" class="hidden" onchange="handleCommunityMediaSelection(this)">
+                            </label>
+                        </div>
+
+                        <div id="comm-media-source-youtube" class="hidden space-y-1.5">
+                            <div class="relative flex items-center">
+                                <i class="fa-brands fa-youtube absolute left-3.5 text-red-600 text-sm"></i>
+                                <input type="url" id="comm-youtube-url" oninput="handleCommunityYoutubeInput(this.value)" placeholder="Cole o link do YouTube (ex: https://youtu.be/...)" class="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-violetAccent">
+                            </div>
+                            <p id="comm-youtube-status" class="text-[10px] text-slate-400 px-1">Aceita links do YouTube (watch, youtu.be, shorts ou embed).</p>
+                        </div>
+
                         <div id="comm-media-preview-box" class="hidden relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-950">
-                            <div id="comm-media-preview-content" class="max-h-56 flex items-center justify-center"></div>
-                            <button type="button" onclick="clearCommunityMedia()" title="Remover mídia" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white flex items-center justify-center text-xs">
+                            <div id="comm-media-preview-content" class="w-full flex items-center justify-center"></div>
+                            <button type="button" onclick="clearCommunityMedia()" title="Remover mídia" class="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-slate-900/85 hover:bg-slate-800 text-white flex items-center justify-center text-xs shadow-md">
                                 <i class="fa-solid fa-xmark"></i>
                             </button>
                         </div>
@@ -645,6 +665,7 @@
                 text: 'Testando rota alternativa no Palácio dos Zeal e discutindo como as linhas temporais se conectam com Lavos.',
                 mediaUrl: '',
                 mediaType: '',
+                youtubeId: '',
                 timeLabel: 'há 14 min',
                 likes: 12,
                 liked: false
@@ -658,6 +679,7 @@
                 text: 'Dica rápida para acertar parry aéreo com mais consistência no modo treino.',
                 mediaUrl: '',
                 mediaType: '',
+                youtubeId: '',
                 timeLabel: 'há 42 min',
                 likes: 8,
                 liked: false
@@ -665,9 +687,11 @@
         ];
         let communityFeedFilter = 'todos';
         let communityFabOpen = false;
+        let communityMediaSourceMode = 'image';
         let pendingCommunityMediaFile = null;
         let pendingCommunityMediaType = '';
         let pendingCommunityMediaPreviewUrl = '';
+        let pendingCommunityYoutubeId = '';
 
         const DAY_LABELS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
@@ -748,6 +772,55 @@
 
         function escapeHtml(t) {
             return String(t ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        }
+
+        function extractYouTubeVideoId(input) {
+            const raw = String(input || '').trim();
+            if (!raw) return '';
+            if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return raw;
+
+            try {
+                const normalized = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+                const url = new URL(normalized);
+                const host = url.hostname.replace(/^www\./i, '').toLowerCase();
+
+                if (host === 'youtu.be') {
+                    const seg = url.pathname.split('/').filter(Boolean)[0] || '';
+                    if (/^[a-zA-Z0-9_-]{11}$/.test(seg)) return seg;
+                }
+
+                if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') {
+                    const vParam = url.searchParams.get('v');
+                    if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) return vParam;
+
+                    const parts = url.pathname.split('/').filter(Boolean);
+                    if (parts.length >= 2 && ['embed', 'shorts', 'live', 'v'].includes(parts[0])) {
+                        if (/^[a-zA-Z0-9_-]{11}$/.test(parts[1])) return parts[1];
+                    }
+                }
+            } catch {}
+
+            const fallbackMatch = raw.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+            return fallbackMatch ? fallbackMatch[1] : '';
+        }
+
+        function renderYouTubeEmbedHtml(videoId) {
+            const cleanId = extractYouTubeVideoId(videoId);
+            if (!cleanId) return '';
+            const embedSrc = `https://www.youtube.com/embed/${encodeURIComponent(cleanId)}?rel=0&modestbranding=1`;
+            return `
+                <div class="relative w-full aspect-video bg-black overflow-hidden">
+                    <iframe
+                        src="${embedSrc}"
+                        title="YouTube video player"
+                        class="absolute inset-0 w-full h-full border-0"
+                        loading="lazy"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        referrerpolicy="strict-origin-when-cross-origin"
+                        allowfullscreen>
+                    </iframe>
+                </div>
+            `;
         }
 
         /* ===== FAB & MODAIS DA COMUNIDADE ===== */
@@ -933,60 +1006,110 @@
             renderCommunityFeed();
         }
 
+        function switchCommunityMediaSource(mode) {
+            communityMediaSourceMode = mode === 'youtube' ? 'youtube' : 'image';
+            const imgTab = document.getElementById('comm-media-tab-image');
+            const ytTab = document.getElementById('comm-media-tab-youtube');
+            const imgBox = document.getElementById('comm-media-source-image');
+            const ytBox = document.getElementById('comm-media-source-youtube');
+
+            if (communityMediaSourceMode === 'youtube') {
+                ytTab.className = 'flex-1 py-1.5 rounded-lg bg-white text-violetAccent shadow-2xs text-[11px] font-bold transition-all flex items-center justify-center gap-1.5';
+                imgTab.className = 'flex-1 py-1.5 rounded-lg text-slate-600 text-[11px] font-semibold transition-all flex items-center justify-center gap-1.5';
+                ytBox?.classList.remove('hidden');
+                imgBox?.classList.add('hidden');
+            } else {
+                imgTab.className = 'flex-1 py-1.5 rounded-lg bg-white text-violetAccent shadow-2xs text-[11px] font-bold transition-all flex items-center justify-center gap-1.5';
+                ytTab.className = 'flex-1 py-1.5 rounded-lg text-slate-600 text-[11px] font-semibold transition-all flex items-center justify-center gap-1.5';
+                imgBox?.classList.remove('hidden');
+                ytBox?.classList.add('hidden');
+            }
+        }
+
         function clearCommunityMedia() {
             pendingCommunityMediaFile = null;
             pendingCommunityMediaType = '';
+            pendingCommunityYoutubeId = '';
             if (pendingCommunityMediaPreviewUrl && pendingCommunityMediaPreviewUrl.startsWith('blob:')) {
                 try { URL.revokeObjectURL(pendingCommunityMediaPreviewUrl); } catch {}
             }
             pendingCommunityMediaPreviewUrl = '';
             const input = document.getElementById('comm-post-media');
             if (input) input.value = '';
+            const ytInput = document.getElementById('comm-youtube-url');
+            if (ytInput) ytInput.value = '';
+            const ytStatus = document.getElementById('comm-youtube-status');
+            if (ytStatus) {
+                ytStatus.textContent = 'Aceita links do YouTube (watch, youtu.be, shorts ou embed).';
+                ytStatus.className = 'text-[10px] text-slate-400 px-1';
+            }
             const label = document.getElementById('comm-media-label');
-            if (label) label.textContent = 'Anexar 1 imagem ou vídeo (máx. 1 min)';
+            if (label) label.textContent = 'Anexar 1 imagem (PNG, JPG, WEBP)';
             const box = document.getElementById('comm-media-preview-box');
             const content = document.getElementById('comm-media-preview-content');
             if (content) content.innerHTML = '';
             if (box) box.classList.add('hidden');
         }
 
+        function handleCommunityYoutubeInput(rawValue) {
+            const trimmed = String(rawValue || '').trim();
+            const ytStatus = document.getElementById('comm-youtube-status');
+            const box = document.getElementById('comm-media-preview-box');
+            const content = document.getElementById('comm-media-preview-content');
+
+            pendingCommunityMediaFile = null;
+            pendingCommunityMediaPreviewUrl = '';
+            const fileInput = document.getElementById('comm-post-media');
+            if (fileInput) fileInput.value = '';
+            const label = document.getElementById('comm-media-label');
+            if (label) label.textContent = 'Anexar 1 imagem (PNG, JPG, WEBP)';
+
+            if (!trimmed) {
+                pendingCommunityMediaType = '';
+                pendingCommunityYoutubeId = '';
+                if (ytStatus) {
+                    ytStatus.textContent = 'Aceita links do YouTube (watch, youtu.be, shorts ou embed).';
+                    ytStatus.className = 'text-[10px] text-slate-400 px-1';
+                }
+                if (content) content.innerHTML = '';
+                if (box) box.classList.add('hidden');
+                return;
+            }
+
+            const videoId = extractYouTubeVideoId(trimmed);
+            if (!videoId) {
+                pendingCommunityMediaType = '';
+                pendingCommunityYoutubeId = '';
+                if (ytStatus) {
+                    ytStatus.textContent = 'Link do YouTube inválido. Verifique o endereço colado.';
+                    ytStatus.className = 'text-[10px] text-rose-500 font-semibold px-1';
+                }
+                if (content) content.innerHTML = '';
+                if (box) box.classList.add('hidden');
+                return;
+            }
+
+            pendingCommunityMediaType = 'youtube';
+            pendingCommunityYoutubeId = videoId;
+            if (ytStatus) {
+                ytStatus.textContent = `Vídeo do YouTube identificado (ID: ${videoId})`;
+                ytStatus.className = 'text-[10px] text-emerald-600 font-semibold px-1';
+            }
+            if (content && box) {
+                content.innerHTML = renderYouTubeEmbedHtml(videoId);
+                box.classList.remove('hidden');
+            }
+        }
+
         function handleCommunityMediaSelection(input) {
             const file = input?.files?.[0];
             if (!file) return;
 
-            const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name);
             const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name);
 
-            if (!isVideo && !isImage) {
-                triggerToast('Selecione apenas 1 imagem ou 1 vídeo.');
+            if (!isImage) {
+                triggerToast('Para vídeo, utilize a aba "Vídeo do YouTube". Aqui selecione apenas 1 imagem.');
                 input.value = '';
-                return;
-            }
-
-            if (isVideo) {
-                const tempUrl = URL.createObjectURL(file);
-                const probe = document.createElement('video');
-                probe.preload = 'metadata';
-                probe.onloadedmetadata = () => {
-                    const dur = Number(probe.duration || 0);
-                    if (dur > 60.5) {
-                        URL.revokeObjectURL(tempUrl);
-                        triggerToast('O vídeo deve ter no máximo 1 minuto (60s).');
-                        input.value = '';
-                        return;
-                    }
-                    clearCommunityMedia();
-                    pendingCommunityMediaFile = file;
-                    pendingCommunityMediaType = 'video';
-                    pendingCommunityMediaPreviewUrl = tempUrl;
-                    renderCommunityMediaPreview();
-                };
-                probe.onerror = () => {
-                    URL.revokeObjectURL(tempUrl);
-                    triggerToast('Não foi possível ler a duração do vídeo.');
-                    input.value = '';
-                };
-                probe.src = tempUrl;
                 return;
             }
 
@@ -1008,14 +1131,10 @@
             if (!box || !content || !pendingCommunityMediaPreviewUrl) return;
 
             if (label && pendingCommunityMediaFile) {
-                label.textContent = `${pendingCommunityMediaType === 'video' ? 'Vídeo' : 'Imagem'}: ${pendingCommunityMediaFile.name}`;
+                label.textContent = `Imagem: ${pendingCommunityMediaFile.name}`;
             }
 
-            if (pendingCommunityMediaType === 'video') {
-                content.innerHTML = `<video src="${escapeHtml(pendingCommunityMediaPreviewUrl)}" controls playsinline class="max-h-56 w-full object-contain bg-black"></video>`;
-            } else {
-                content.innerHTML = `<img src="${escapeHtml(pendingCommunityMediaPreviewUrl)}" alt="Prévia da mídia" class="max-h-56 w-full object-contain bg-black">`;
-            }
+            content.innerHTML = `<img src="${escapeHtml(pendingCommunityMediaPreviewUrl)}" alt="Prévia da mídia" class="max-h-56 w-full object-contain bg-black">`;
             box.classList.remove('hidden');
         }
 
@@ -1023,6 +1142,7 @@
             const gameInput = document.getElementById('comm-post-game');
             const tagInput = document.getElementById('comm-post-tag');
             const textInput = document.getElementById('comm-post-text');
+            const ytRawInput = (document.getElementById('comm-youtube-url')?.value || '').trim();
             const game = (gameInput?.value || '').trim();
             const tag = (tagInput?.value || '').trim() || 'Dica';
             const text = (textInput?.value || '').trim();
@@ -1033,8 +1153,14 @@
                 return;
             }
 
-            if (!text && !pendingCommunityMediaFile) {
-                triggerToast('Escreva o texto do post ou anexe uma mídia.');
+            if (communityMediaSourceMode === 'youtube' && ytRawInput && !pendingCommunityYoutubeId) {
+                triggerToast('Informe um link válido do YouTube.');
+                document.getElementById('comm-youtube-url')?.focus();
+                return;
+            }
+
+            if (!text && !pendingCommunityMediaFile && !pendingCommunityYoutubeId) {
+                triggerToast('Escreva o texto do post, anexe uma imagem ou cole um link do YouTube.');
                 textInput?.focus();
                 return;
             }
@@ -1049,8 +1175,12 @@
             try {
                 let mediaUrl = '';
                 let mediaType = pendingCommunityMediaType || '';
+                let youtubeId = pendingCommunityYoutubeId || '';
 
-                if (pendingCommunityMediaFile) {
+                if (youtubeId) {
+                    mediaType = 'youtube';
+                    mediaUrl = `https://www.youtube.com/watch?v=${youtubeId}`;
+                } else if (pendingCommunityMediaFile) {
                     if (typeof window.uploadFileToHost === 'function') {
                         const up = await window.uploadFileToHost(pendingCommunityMediaFile, (m) => triggerToast(m));
                         mediaUrl = typeof up === 'string' ? up : (up?.fileUrl || '');
@@ -1072,6 +1202,7 @@
                     text: text || '',
                     mediaUrl,
                     mediaType,
+                    youtubeId,
                     timeLabel: 'Agora mesmo',
                     likes: 0,
                     liked: false
@@ -1083,6 +1214,7 @@
                 if (tagInput) tagInput.selectedIndex = 0;
                 if (textInput) textInput.value = '';
                 clearCommunityMedia();
+                switchCommunityMediaSource('image');
                 closeCommunityModal('postar');
 
                 if (typeof window.publishCommunityNote === 'function' && window.currentUserData?.privateKey) {
@@ -1093,6 +1225,7 @@
                         text: newItem.text,
                         mediaUrl: newItem.mediaUrl && !newItem.mediaUrl.startsWith('blob:') && !newItem.mediaUrl.startsWith('data:') ? newItem.mediaUrl : '',
                         mediaType: newItem.mediaType || '',
+                        youtubeId: newItem.youtubeId || '',
                         author: authorName
                     });
                     if (published) triggerToast('Post publicado na comunidade Nostr!');
@@ -1136,9 +1269,15 @@
 
             container.innerHTML = list.map(post => {
                 let mediaBlock = '';
-                if (post.mediaUrl) {
+                const ytId = extractYouTubeVideoId(post.youtubeId || (post.mediaType === 'youtube' ? post.mediaUrl : ''));
+                if (ytId) {
+                    mediaBlock = `<div class="rounded-none overflow-hidden bg-black border border-slate-200/70">${renderYouTubeEmbedHtml(ytId)}</div>`;
+                } else if (post.mediaUrl) {
                     if (post.mediaType === 'video') {
-                        mediaBlock = `<div class="rounded-none overflow-hidden bg-black border border-slate-200/70"><video src="${escapeHtml(post.mediaUrl)}" controls playsinline class="w-full max-h-72 object-contain bg-black"></video></div>`;
+                        const fallbackYtId = extractYouTubeVideoId(post.mediaUrl);
+                        if (fallbackYtId) {
+                            mediaBlock = `<div class="rounded-none overflow-hidden bg-black border border-slate-200/70">${renderYouTubeEmbedHtml(fallbackYtId)}</div>`;
+                        }
                     } else {
                         mediaBlock = `<div class="rounded-none overflow-hidden bg-slate-100 border border-slate-200/70"><img src="${escapeHtml(post.mediaUrl)}" alt="${escapeHtml(post.game)}" class="w-full max-h-72 object-cover"></div>`;
                     }
@@ -1411,7 +1550,7 @@
             document.getElementById('section-jogos').classList.toggle('hidden', section !== 'jogos');
             document.getElementById('section-comunidade')?.classList.toggle('hidden', section !== 'comunidade');
             document.getElementById('section-postar').classList.toggle('hidden', section !== 'postar');
-            document.getElementById('section-meus')?.classList.toggle('hidden', section !== 'meus');
+            document.getElementById('section-meus').classList.toggle('hidden', section !== 'meus');
             document.getElementById('main-top-header')?.classList.toggle('hidden', section === 'comunidade');
 
             const map = {
@@ -2502,6 +2641,7 @@
             ];
             if (gameSlug) tags.push(['t', gameSlug]);
             if (payload.mediaUrl) tags.push(['url', payload.mediaUrl]);
+            if (payload.youtubeId) tags.push(['youtube', payload.youtubeId]);
 
             const eventTemplate = {
                 kind: 1,
@@ -2558,6 +2698,7 @@
                     try {
                         const data = JSON.parse(ev.content);
                         if (data.type !== 'community_game_post' && !data.game && !data.text) return null;
+                        const resolvedYtId = extractYouTubeVideoId(data.youtubeId || data.mediaUrl || '');
                         return {
                             id: ev.id,
                             author: data.author || ev.pubkey.slice(0, 8),
@@ -2566,7 +2707,8 @@
                             tag: data.tag || 'Dica',
                             text: data.text || '',
                             mediaUrl: data.mediaUrl || '',
-                            mediaType: data.mediaType || '',
+                            mediaType: resolvedYtId ? 'youtube' : (data.mediaType || ''),
+                            youtubeId: resolvedYtId || '',
                             timeLabel: formatRelativeTime(ev.created_at),
                             created_at: ev.created_at,
                             likes: 0,
