@@ -1243,16 +1243,34 @@
             }
             const post = communityPosts.find(p => String(p.id) === String(id));
             if (!post) return false;
-            post.liked = !post.liked;
-            post.likes = Math.max(0, (post.likes || 0) + (post.liked ? 1 : -1));
-            if (btnEl) {
-                updateCommunityLikeButton(btnEl, post);
-            } else {
-                const targetBtn = document.querySelector(`[data-like-post-id="${CSS.escape(String(id))}"]`);
-                updateCommunityLikeButton(targetBtn, post);
+            const nextLiked = !post.liked;
+            post.liked = nextLiked;
+            post.likes = Math.max(0, (Number(post.likes) || 0) + (nextLiked ? 1 : -1));
+
+            const targetBtn = btnEl || document.querySelector(`[data-like-post-id="${CSS.escape(String(id))}"]`);
+            updateCommunityLikeButton(targetBtn, post);
+
+            if (typeof window.publishCommunityLike === 'function') {
+                window.publishCommunityLike(String(id), nextLiked, post).then((ok) => {
+                    if (!ok && !window.currentUserData?.privateKey) {
+                        triggerToast('Conecte uma chave Nostr para registrar likes na rede.');
+                    }
+                }).catch(() => {});
             }
             return false;
         }
+
+        window.applyNetworkCommunityLikes = function(likesByPostId) {
+            if (!likesByPostId || typeof likesByPostId !== 'object') return;
+            Object.entries(likesByPostId).forEach(([postId, info]) => {
+                const post = communityPosts.find(p => String(p.id) === String(postId));
+                if (!post || !info) return;
+                if (typeof info.count === 'number') post.likes = Math.max(0, info.count);
+                if (typeof info.liked === 'boolean') post.liked = info.liked;
+                const btnEl = document.querySelector(`[data-like-post-id="${CSS.escape(String(postId))}"]`);
+                updateCommunityLikeButton(btnEl, post);
+            });
+        };
 
         function renderCommunityFeed() {
             const container = document.getElementById('community-vertical-feed');
@@ -2317,6 +2335,7 @@
         const GAMES_TAG = 'loresocial-games';
         const SAVES_TAG = 'loresocial-games-saves';
         const COMMUNITY_TAG = 'loresocial-community';
+        const COMMUNITY_LIKES_TAG = 'loresocial-community-likes';
         const STATS_TAG = 'loresocial-game-stats';
         const pool = new NostrTools.SimplePool();
 
@@ -2331,6 +2350,7 @@
         ];
 
         window.currentUserData = { pubkey: '', privateKey: null, nickname: 'Visitante', avatarUrl: '' };
+        let myLikedPostIds = new Set();
 
         function getSession() {
             try { return JSON.parse(localStorage.getItem('nostr_session') || '{}'); }
@@ -2674,6 +2694,143 @@
             }
         };
 
+        async function publishMyCommunityLikesState(likedIdsArr) {
+            if (!window.currentUserData.privateKey) return null;
+            const eventTemplate = {
+                kind: 30078,
+                created_at: Math.floor(Date.now() / 1000),
+                tags: [
+                    ['d', COMMUNITY_LIKES_TAG],
+                    ['t', COMMUNITY_LIKES_TAG]
+                ],
+                content: JSON.stringify({ type: 'community_likes', ids: likedIdsArr })
+            };
+            try {
+                const signed = NostrTools.finalizeEvent(eventTemplate, window.currentUserData.privateKey);
+                await Promise.any(pool.publish(RELAYS, signed));
+                return signed;
+            } catch (e) {
+                console.warn('publishMyCommunityLikesState', e);
+                return null;
+            }
+        }
+
+        window.publishCommunityLike = async function (postId, isLiked, postObj) {
+            if (!window.currentUserData.privateKey) return false;
+            const sid = String(postId);
+            if (isLiked) myLikedPostIds.add(sid);
+            else myLikedPostIds.delete(sid);
+
+            let publishedOk = false;
+            const isHexEventId = /^[0-9a-f]{64}$/i.test(sid);
+            if (isLiked && isHexEventId) {
+                const tags = [
+                    ['e', sid, '', 'reaction'],
+                    ['t', COMMUNITY_TAG],
+                    ['t', COMMUNITY_LIKES_TAG]
+                ];
+                if (postObj?.pubkey && /^[0-9a-f]{64}$/i.test(String(postObj.pubkey))) {
+                    tags.push(['p', String(postObj.pubkey).toLowerCase()]);
+                }
+                try {
+                    const signedReaction = NostrTools.finalizeEvent({
+                        kind: 7,
+                        created_at: Math.floor(Date.now() / 1000),
+                        tags,
+                        content: '+'
+                    }, window.currentUserData.privateKey);
+                    await Promise.any(pool.publish(RELAYS, signedReaction));
+                    publishedOk = true;
+                } catch (e) {
+                    console.warn('kind 7 like publish', e);
+                }
+            }
+
+            const stateEv = await publishMyCommunityLikesState([...myLikedPostIds]);
+            if (stateEv) publishedOk = true;
+            return publishedOk;
+        };
+
+        async function fetchCommunityLikesForPosts(posts) {
+            const list = Array.isArray(posts) ? posts : [];
+            const hexIds = [...new Set(list.map(p => String(p.id)).filter(id => /^[0-9a-f]{64}$/i.test(id)))];
+            const myPk = String(window.currentUserData?.pubkey || '').toLowerCase();
+            const likesById = {};
+            list.forEach(p => {
+                likesById[String(p.id)] = { count: 0, liked: false };
+            });
+
+            if (hexIds.length) {
+                try {
+                    const reactions = await pool.querySync(RELAYS, {
+                        kinds: [7],
+                        '#e': hexIds,
+                        limit: 400
+                    });
+                    const latestByAuthorAndPost = new Map();
+                    (reactions || []).forEach(ev => {
+                        const author = String(ev.pubkey || '').toLowerCase();
+                        const eTags = (ev.tags || []).filter(t => t[0] === 'e' && t[1]);
+                        eTags.forEach(t => {
+                            const targetId = String(t[1]);
+                            if (!likesById[targetId]) return;
+                            const key = `${targetId}::${author}`;
+                            const prev = latestByAuthorAndPost.get(key);
+                            if (!prev || (ev.created_at || 0) >= (prev.created_at || 0)) {
+                                latestByAuthorAndPost.set(key, ev);
+                            }
+                        });
+                    });
+
+                    latestByAuthorAndPost.forEach((ev, key) => {
+                        const [targetId, author] = key.split('::');
+                        const content = String(ev.content || '').trim();
+                        const isActiveLike = content !== '-' && content.toLowerCase() !== 'unlike';
+                        if (isActiveLike && likesById[targetId]) {
+                            likesById[targetId].count += 1;
+                            if (myPk && author === myPk) {
+                                likesById[targetId].liked = true;
+                            }
+                        }
+                    });
+                } catch (e) {
+                    console.warn('fetch reactions', e);
+                }
+            }
+
+            if (myPk) {
+                try {
+                    const stateEvents = await pool.querySync(RELAYS, {
+                        kinds: [30078],
+                        authors: [myPk],
+                        '#d': [COMMUNITY_LIKES_TAG],
+                        limit: 5
+                    });
+                    if (stateEvents?.length) {
+                        stateEvents.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+                        const parsed = JSON.parse(stateEvents[0].content || '{}');
+                        if (Array.isArray(parsed.ids)) {
+                            myLikedPostIds = new Set(parsed.ids.map(String));
+                            Object.keys(likesById).forEach(pid => {
+                                const wasLiked = likesById[pid].liked;
+                                const nowLiked = myLikedPostIds.has(String(pid));
+                                if (nowLiked && !wasLiked) {
+                                    likesById[pid].count += 1;
+                                } else if (!nowLiked && wasLiked) {
+                                    likesById[pid].count = Math.max(0, likesById[pid].count - 1);
+                                }
+                                likesById[pid].liked = nowLiked;
+                            });
+                        }
+                    }
+                } catch (e) {
+                    console.warn('fetch my likes state', e);
+                }
+            }
+
+            window.applyNetworkCommunityLikes?.(likesById);
+        }
+
         window.publishCommunityNote = async function (payload) {
             if (!window.currentUserData.privateKey) return null;
             const gameSlug = String(payload.game || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -2803,7 +2960,10 @@
                 }).filter(Boolean).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
 
                 window.mergeCommunityNetworkPosts?.(parsed);
-                await fetchNetworkProfilesForPubkeys(parsed.map(p => p.pubkey));
+                await Promise.all([
+                    fetchNetworkProfilesForPubkeys(parsed.map(p => p.pubkey)),
+                    fetchCommunityLikesForPosts(parsed)
+                ]);
                 if (badge) badge.textContent = 'Sincronizado';
             } catch (e) {
                 if (badge) badge.textContent = 'Offline parcial';
