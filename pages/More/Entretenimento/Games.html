@@ -333,17 +333,17 @@
             </div>
         </div>
 
-        <!-- MODAL 2: JOGANDO AGORA (renderizado apenas ao selecionar Jogando Agora) -->
+        <!-- MODAL 2: JOGANDO AGORA (apenas busca pública RAWG + lista de cards de imagens dos jogos adicionados) -->
         <div id="modal-comm-jogando" class="fixed inset-0 md:left-64 bg-slate-950/60 backdrop-blur-xs z-[90] hidden items-stretch justify-stretch p-0" onclick="if(event.target===this)closeCommunityModal('jogando')">
             <div class="bg-white w-full h-full rounded-none border-0 shadow-none p-5 sm:p-8 space-y-5 overflow-y-auto flex flex-col">
-                <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div class="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
                     <div class="flex items-center gap-2.5">
                         <div class="w-9 h-9 rounded-xl bg-violetSubtle text-violetAccent flex items-center justify-center">
                             <i class="fa-solid fa-gamepad"></i>
                         </div>
                         <div>
                             <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Jogando Agora</h3>
-                            <p class="text-[11px] text-slate-500">Adicione um jogo em andamento ou registre tempo de sessão.</p>
+                            <p class="text-[11px] text-slate-500">Pesquise na base pública de jogos (console, mobile e desktop) e selecione os que você está jogando.</p>
                         </div>
                     </div>
                     <button type="button" onclick="closeCommunityModal('jogando')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center">
@@ -351,21 +351,26 @@
                     </button>
                 </div>
 
-                <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70 space-y-2.5">
-                    <p class="text-xs font-bold text-slate-800">Adicionar novo jogo em andamento</p>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input type="text" id="modal-new-tracked-title" placeholder="Nome do jogo" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:border-violetAccent">
-                        <input type="text" id="modal-new-tracked-platform" placeholder="Plataforma (ex: GBA)" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:border-violetAccent">
-                        <input type="number" id="modal-new-tracked-hours" step="0.5" min="0" placeholder="Horas iniciais" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:border-violetAccent">
+                <div class="space-y-2.5 shrink-0">
+                    <div class="flex flex-col sm:flex-row gap-2">
+                        <div class="relative flex-1 flex items-center">
+                            <i class="fa-solid fa-magnifying-glass absolute left-3.5 text-slate-400 text-xs"></i>
+                            <input type="text" id="rawg-search-input" oninput="onRawgSearchInput(this.value)" placeholder="Pesquisar jogo (console, mobile ou PC/desktop)..." class="w-full pl-9 pr-9 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-violetAccent">
+                            <button type="button" id="rawg-clear-btn" onclick="clearRawgSearch()" class="hidden absolute right-2.5 text-slate-400 hover:text-violetAccent text-xs">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                        <select id="rawg-platform-group" onchange="onRawgSearchInput(document.getElementById('rawg-search-input')?.value || '')" class="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:border-violetAccent">
+                            <option value="all">Todas (Console, Mobile, Desktop)</option>
+                            <option value="desktop">Desktop / PC</option>
+                            <option value="console">Console</option>
+                            <option value="mobile">Mobile</option>
+                        </select>
                     </div>
-                    <div class="flex justify-end">
-                        <button type="button" onclick="addTrackedGameFromModal()" class="px-4 py-2 rounded-full bg-violetAccent hover:bg-violet-700 text-white text-xs font-bold transition-all">
-                            Adicionar Jogo
-                        </button>
-                    </div>
+                    <div id="rawg-search-results" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80"></div>
                 </div>
 
-                <div id="modal-jogando-list" class="space-y-2.5"></div>
+                <div id="modal-jogando-list" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5"></div>
             </div>
         </div>
 
@@ -614,6 +619,7 @@
     <script>
         const DEFAULT_COVER = 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=600&q=80';
         const STATS_STORAGE_KEY = 'loresocial_user_game_stats_v1';
+        const RAWG_PUBLIC_API_KEY = 'c542e67aec3a4340908f9de9e86038af';
 
         let gamesList = [];
         let gameUpdatesPosts = [];
@@ -641,41 +647,9 @@
 
         const DAY_LABELS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
-        let userPlayingGames = [
-            {
-                id: 'tr-1',
-                title: 'Castlevania: Aria of Sorrow',
-                platform: 'GBA',
-                hours: 14.5,
-                sessions: 9,
-                score: 4820,
-                dailyHours: [1.2, 2.0, 1.5, 2.4, 2.1, 3.1, 2.2],
-                dailySessions: [1, 2, 1, 2, 1, 1, 1],
-                dailyScore: [420, 780, 610, 940, 810, 1250, 980]
-            },
-            {
-                id: 'tr-2',
-                title: 'Crash Bandicoot',
-                platform: 'PS1',
-                hours: 8.0,
-                sessions: 6,
-                score: 3190,
-                dailyHours: [0.8, 1.0, 1.4, 0.9, 1.2, 1.5, 1.2],
-                dailySessions: [1, 1, 1, 0, 1, 1, 1],
-                dailyScore: [300, 410, 560, 390, 480, 590, 460]
-            },
-            {
-                id: 'tr-3',
-                title: 'Neon Drift HTML5',
-                platform: 'WEB',
-                hours: 5.5,
-                sessions: 11,
-                score: 6450,
-                dailyHours: [0.5, 0.7, 0.8, 0.9, 0.8, 1.0, 0.9],
-                dailySessions: [1, 2, 2, 1, 2, 2, 1],
-                dailyScore: [650, 820, 910, 980, 920, 1140, 1030]
-            }
-        ];
+        let userPlayingGames = [];
+        let rawgSearchTimer = null;
+        let rawgLatestSearchResults = [];
 
         let evolutionMetric = 'hours';
         let evolutionSelectedGameId = '__all__';
@@ -704,7 +678,7 @@
                 const raw = localStorage.getItem(STATS_STORAGE_KEY);
                 if (!raw) return;
                 const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed.games) && parsed.games.length) {
+                if (Array.isArray(parsed.games)) {
                     userPlayingGames = parsed.games;
                 }
             } catch {}
@@ -805,6 +779,8 @@
                 renderStatsModalContent();
             } else if (which === 'jogando') {
                 renderModalJogandoList();
+                const q = document.getElementById('rawg-search-input')?.value || '';
+                if (q.trim()) searchPublicGamesApi(q);
             }
         }
 
@@ -885,64 +861,183 @@
             }
         }
 
-        function renderModalJogandoList() {
-            const box = document.getElementById('modal-jogando-list');
-            if (!box) return;
-            if (!userPlayingGames.length) {
-                box.innerHTML = `<p class="text-xs text-slate-400 text-center py-4">Nenhum jogo em andamento ainda.</p>`;
-                return;
-            }
-            box.innerHTML = userPlayingGames.map(g => `
-                <div class="bg-slate-50 rounded-2xl border border-slate-200/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div class="min-w-0 space-y-1">
-                        <div class="flex items-center gap-2">
-                            <span class="px-2 py-0.5 rounded-md bg-violetSubtle text-violetAccent text-[10px] font-extrabold">${escapeHtml(g.platform || 'GAME')}</span>
-                            <h4 class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(g.title)}</h4>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-500">
-                            <span><i class="fa-regular fa-clock text-violetAccent mr-1"></i>${Number(g.hours || 0).toFixed(1)}h</span>
-                            <span><i class="fa-solid fa-layer-group text-violetAccent mr-1"></i>${Number(g.sessions || 0)} sessões</span>
-                            <span><i class="fa-solid fa-trophy text-amber-500 mr-1"></i>${Number(g.score || 0)} XP</span>
-                        </div>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                        <button type="button" onclick="logSessionForGame('${String(g.id).replace(/'/g, "\\'")}', 0.5, 120); renderModalJogandoList();" class="px-2.5 py-1 rounded-lg bg-white hover:bg-violetSubtle hover:text-violetAccent text-slate-700 border border-slate-200 text-[11px] font-bold transition-all">+30m</button>
-                        <button type="button" onclick="logSessionForGame('${String(g.id).replace(/'/g, "\\'")}', 1, 250); renderModalJogandoList();" class="px-2.5 py-1 rounded-lg bg-violetSubtle hover:bg-violetAccent hover:text-white text-violetAccent text-[11px] font-bold transition-all">+1h</button>
-                    </div>
-                </div>
-            `).join('');
+        /* ===== JOGANDO AGORA: BUSCA PÚBLICA (CONSOLE, MOBILE, DESKTOP) + CARDS DE IMAGEM ===== */
+        function classifyRawgPlatforms(platformsArr) {
+            const arr = Array.isArray(platformsArr) ? platformsArr : [];
+            const slugs = arr.map(p => String(p?.platform?.slug || '').toLowerCase());
+            const names = arr.map(p => String(p?.platform?.name || '')).filter(Boolean);
+
+            const isMobile = slugs.some(s => s.includes('ios') || s.includes('android'));
+            const isDesktop = slugs.some(s => ['pc', 'macos', 'linux', 'web'].includes(s));
+            const isConsole = slugs.some(s =>
+                s.includes('playstation') || s.includes('xbox') || s.includes('nintendo') ||
+                s.includes('switch') || s.includes('wii') || s.includes('gamecube') ||
+                s.includes('dreamcast') || s.includes('genesis') || s.includes('sega') ||
+                s.includes('psp') || s.includes('vita')
+            );
+
+            const groups = [];
+            if (isConsole) groups.push('console');
+            if (isMobile) groups.push('mobile');
+            if (isDesktop) groups.push('desktop');
+            if (!groups.length) groups.push('desktop');
+
+            return {
+                groups,
+                platformLabel: names.slice(0, 2).join(' · ') || 'Multiplataforma'
+            };
         }
 
-        function addTrackedGameFromModal() {
-            const title = (document.getElementById('modal-new-tracked-title')?.value || '').trim();
-            const platform = ((document.getElementById('modal-new-tracked-platform')?.value || '').trim() || 'GAME').toUpperCase();
-            const hoursVal = Math.max(0, parseFloat(document.getElementById('modal-new-tracked-hours')?.value || '1') || 1);
+        function onRawgSearchInput(val) {
+            const q = String(val || '').trim();
+            const clearBtn = document.getElementById('rawg-clear-btn');
+            const resultsBox = document.getElementById('rawg-search-results');
+            if (clearBtn) clearBtn.classList.toggle('hidden', !q);
 
-            if (!title) {
-                triggerToast('Informe o nome do jogo.');
+            if (rawgSearchTimer) clearTimeout(rawgSearchTimer);
+            if (!q) {
+                rawgLatestSearchResults = [];
+                if (resultsBox) {
+                    resultsBox.innerHTML = '';
+                    resultsBox.classList.add('hidden');
+                }
+                return;
+            }
+
+            rawgSearchTimer = setTimeout(() => {
+                searchPublicGamesApi(q);
+            }, 320);
+        }
+
+        function clearRawgSearch() {
+            const input = document.getElementById('rawg-search-input');
+            if (input) input.value = '';
+            onRawgSearchInput('');
+            input?.focus();
+        }
+
+        async function searchPublicGamesApi(query) {
+            const resultsBox = document.getElementById('rawg-search-results');
+            const groupFilter = document.getElementById('rawg-platform-group')?.value || 'all';
+            if (!resultsBox) return;
+
+            resultsBox.classList.remove('hidden');
+            resultsBox.innerHTML = `<div class="col-span-full text-center text-xs text-slate-400 py-4"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Buscando na base pública...</div>`;
+
+            try {
+                const url = `https://api.rawg.io/api/games?key=${encodeURIComponent(RAWG_PUBLIC_API_KEY)}&search=${encodeURIComponent(query)}&page_size=12`;
+                const res = await fetch(url);
+                if (!res.ok) throw new Error('Falha na API pública');
+                const data = await res.json();
+                let items = Array.isArray(data?.results) ? data.results : [];
+
+                const mapped = items.map(g => {
+                    const info = classifyRawgPlatforms(g.platforms);
+                    return {
+                        id: 'rawg-' + g.id,
+                        rawgId: g.id,
+                        title: g.name || 'Jogo',
+                        img: g.background_image || DEFAULT_COVER,
+                        platform: info.platformLabel,
+                        groups: info.groups
+                    };
+                });
+
+                if (groupFilter !== 'all') {
+                    mapped = mapped.filter(m => m.groups.includes(groupFilter));
+                }
+
+                rawgLatestSearchResults = mapped.slice(0, 8);
+                renderRawgSearchResults();
+            } catch (e) {
+                resultsBox.innerHTML = `<div class="col-span-full text-center text-xs text-rose-500 py-4">Não foi possível consultar a base pública agora.</div>`;
+            }
+        }
+
+        function renderRawgSearchResults() {
+            const resultsBox = document.getElementById('rawg-search-results');
+            if (!resultsBox) return;
+            if (!rawgLatestSearchResults.length) {
+                resultsBox.innerHTML = `<div class="col-span-full text-center text-xs text-slate-400 py-4">Nenhum jogo encontrado para o filtro selecionado.</div>`;
+                return;
+            }
+
+            resultsBox.innerHTML = rawgLatestSearchResults.map((item, idx) => {
+                const alreadyAdded = userPlayingGames.some(g => String(g.id) === String(item.id) || String(g.title).toLowerCase() === String(item.title).toLowerCase());
+                return `
+                    <div class="bg-white rounded-xl border border-slate-200/80 p-2 flex items-center gap-2.5">
+                        <img src="${escapeHtml(item.img || DEFAULT_COVER)}" alt="${escapeHtml(item.title)}" class="w-14 h-10 rounded-lg object-cover bg-slate-100 shrink-0" onerror="this.src='${DEFAULT_COVER}'">
+                        <div class="min-w-0 flex-1">
+                            <p class="text-xs font-bold text-slate-900 truncate">${escapeHtml(item.title)}</p>
+                            <p class="text-[10px] text-slate-400 truncate">${escapeHtml(item.platform)}</p>
+                        </div>
+                        <button type="button" onclick="selectRawgGameToPlaying(${idx})" class="px-2.5 py-1.5 rounded-lg text-[10px] font-bold shrink-0 transition-all ${alreadyAdded ? 'bg-violetSubtle text-violetAccent' : 'bg-violetAccent hover:bg-violet-700 text-white'}">
+                            ${alreadyAdded ? 'Jogando' : 'Selecionar'}
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function selectRawgGameToPlaying(index) {
+            const item = rawgLatestSearchResults[index];
+            if (!item) return;
+
+            const exists = userPlayingGames.some(g => String(g.id) === String(item.id) || String(g.title).toLowerCase() === String(item.title).toLowerCase());
+            if (exists) {
+                triggerToast(`${item.title} já está na sua lista.`);
                 return;
             }
 
             userPlayingGames.unshift({
-                id: 'tr-' + Date.now(),
-                title,
-                platform,
-                hours: Number(hoursVal.toFixed(1)),
-                sessions: 1,
-                score: Math.round(hoursVal * 320),
-                dailyHours: [0, 0, 0, 0, 0, 0, Number(hoursVal.toFixed(1))],
-                dailySessions: [0, 0, 0, 0, 0, 0, 1],
-                dailyScore: [0, 0, 0, 0, 0, 0, Math.round(hoursVal * 320)]
+                id: item.id,
+                title: item.title,
+                platform: item.platform,
+                img: item.img || DEFAULT_COVER,
+                hours: 0,
+                sessions: 0,
+                score: 0,
+                dailyHours: [0, 0, 0, 0, 0, 0, 0],
+                dailySessions: [0, 0, 0, 0, 0, 0, 0],
+                dailyScore: [0, 0, 0, 0, 0, 0, 0]
             });
 
-            document.getElementById('modal-new-tracked-title').value = '';
-            document.getElementById('modal-new-tracked-platform').value = '';
-            document.getElementById('modal-new-tracked-hours').value = '';
-
             persistLocalStats();
+            renderRawgSearchResults();
             renderModalJogandoList();
             syncUserStatsToNostr();
-            triggerToast(`${title} adicionado aos seus jogos ativos!`);
+            triggerToast(`${item.title} adicionado aos jogos que você está jogando!`);
+        }
+
+        function removePlayingGame(gameId) {
+            userPlayingGames = userPlayingGames.filter(g => String(g.id) !== String(gameId));
+            persistLocalStats();
+            renderModalJogandoList();
+            renderRawgSearchResults();
+            syncUserStatsToNostr();
+        }
+
+        function renderModalJogandoList() {
+            const box = document.getElementById('modal-jogando-list');
+            if (!box) return;
+            if (!userPlayingGames.length) {
+                box.innerHTML = `<p class="col-span-full text-xs text-slate-400 text-center py-8">Nenhum jogo selecionado ainda. Use a busca acima para adicionar.</p>`;
+                return;
+            }
+            box.innerHTML = userPlayingGames.map(g => `
+                <div class="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-2xs flex flex-col">
+                    <div class="relative aspect-[16/10] w-full bg-slate-100">
+                        <img src="${escapeHtml(g.img || DEFAULT_COVER)}" alt="${escapeHtml(g.title)}" class="w-full h-full object-cover" onerror="this.src='${DEFAULT_COVER}'">
+                        <button type="button" onclick="removePlayingGame('${String(g.id).replace(/'/g, "\\'")}')" title="Remover jogo" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-slate-900/75 hover:bg-rose-600 text-white flex items-center justify-center text-[10px] transition-colors">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                    <div class="p-2.5 space-y-0.5">
+                        <h4 class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(g.title)}</h4>
+                        <p class="text-[10px] font-semibold text-slate-400 truncate">${escapeHtml(g.platform || 'GAME')}</p>
+                    </div>
+                </div>
+            `).join('');
         }
 
         /* ===== COMUNIDADE, ESTATÍSTICAS E GRÁFICO INTERATIVO ===== */
@@ -1316,27 +1411,6 @@
             container.scrollTop = prevScrollTop;
         }
 
-        function logSessionForGame(gameId, addHours = 1, addScore = 250) {
-            const g = userPlayingGames.find(item => String(item.id) === String(gameId));
-            if (!g) return;
-            g.hours = Number(((g.hours || 0) + addHours).toFixed(1));
-            g.sessions = (g.sessions || 0) + 1;
-            g.score = (g.score || 0) + addScore;
-
-            if (!Array.isArray(g.dailyHours) || g.dailyHours.length !== 7) g.dailyHours = [0,0,0,0,0,0,0];
-            if (!Array.isArray(g.dailySessions) || g.dailySessions.length !== 7) g.dailySessions = [0,0,0,0,0,0,0];
-            if (!Array.isArray(g.dailyScore) || g.dailyScore.length !== 7) g.dailyScore = [0,0,0,0,0,0,0];
-
-            g.dailyHours[6] = Number(((g.dailyHours[6] || 0) + addHours).toFixed(1));
-            g.dailySessions[6] = (g.dailySessions[6] || 0) + 1;
-            g.dailyScore[6] = (g.dailyScore[6] || 0) + addScore;
-
-            persistLocalStats();
-            if (document.getElementById('evolution-svg')) renderEvolutionChart(true);
-            syncUserStatsToNostr();
-            triggerToast(`+${addHours}h registrada em ${g.title}!`);
-        }
-
         function populateEvolutionGameSelect() {
             const sel = document.getElementById('evolution-game-select');
             if (!sel) return;
@@ -1560,7 +1634,7 @@
         };
 
         window.applyNetworkGameStats = function(remoteGames) {
-            if (!Array.isArray(remoteGames) || !remoteGames.length) return;
+            if (!Array.isArray(remoteGames)) return;
             userPlayingGames = remoteGames;
             persistLocalStats();
             if (!document.getElementById('modal-comm-jogando')?.classList.contains('hidden')) {
@@ -2911,7 +2985,7 @@
                 if (!events?.length) return;
                 events.sort((a, b) => b.created_at - a.created_at);
                 const data = JSON.parse(events[0].content || '{}');
-                if (Array.isArray(data.games) && data.games.length) {
+                if (Array.isArray(data.games)) {
                     window.applyNetworkGameStats?.(data.games);
                 }
             } catch (e) {
