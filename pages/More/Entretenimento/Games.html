@@ -314,7 +314,7 @@
                         </div>
                         <div>
                             <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Estatísticas de Evolução</h3>
-                            <p class="text-[11px] text-slate-500">Acompanhe seu progresso, puxe conquistas da sua conta e veja o gráfico da semana.</p>
+                            <p class="text-[11px] text-slate-500">Histórico completo da conta, busca de conquistas e gráfico interativo.</p>
                         </div>
                     </div>
                     <button type="button" onclick="closeCommunityModal('estatisticas')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center">
@@ -641,7 +641,7 @@
         let pendingCommunityMediaPreviewUrl = '';
         let pendingCommunityYoutubeId = '';
 
-        const DAY_LABELS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+        const ACCOUNT_TIMELINE_LABELS = ['Início', 'Fase 1', 'Fase 2', 'Fase 3', 'Fase 4', 'Fase 5', 'Atual'];
 
         let userPlayingGames = [];
         let hasLoadedNetworkStats = false;
@@ -854,7 +854,7 @@
             `;
         }
 
-        /* ===== SINCRONIZAÇÃO DE PROGRESSO (LINGUAGEM SIMPLES PARA O USUÁRIO) ===== */
+        /* ===== SINCRONIZAÇÃO DE PROGRESSO (PERÍODO COMPLETO DA CONTA) ===== */
         function getActiveTargetGameForProgress() {
             if (evolutionSelectedGameId !== '__all__') {
                 return userPlayingGames.find(g => String(g.id) === String(evolutionSelectedGameId)) || null;
@@ -886,8 +886,8 @@
 
             const fieldsByProvider = {
                 retroachievements: {
-                    title: 'Conquistas de Jogos Clássicos e Consoles',
-                    hint: 'Puxa seus pontos e conquistas de jogos retrô/console.',
+                    title: 'Conquistas de Jogos Clássicos e Consoles (Todo o Histórico)',
+                    hint: 'Puxa o total acumulado de conquistas e pontos da sua conta.',
                     idLabel: 'Seu nome de usuário',
                     idPlaceholder: 'Ex: jogador123',
                     keyLabel: 'Chave de acesso (se pedir)',
@@ -897,8 +897,8 @@
                     requireKey: true
                 },
                 enka: {
-                    title: 'Perfil Público de Jogos de Aventura / Gacha',
-                    hint: 'Lê o perfil público do jogador usando apenas o número/ID do perfil.',
+                    title: 'Perfil Público de Jogos de Aventura / Gacha (Conta Completa)',
+                    hint: 'Lê o progresso geral do perfil público usando apenas o número/ID do jogador.',
                     idLabel: 'Número / ID do jogador',
                     idPlaceholder: 'Ex: 600000001',
                     keyLabel: 'Não precisa de senha',
@@ -908,19 +908,19 @@
                     requireKey: false
                 },
                 opendota: {
-                    title: 'Partidas e Estatísticas de Arena / MOBA',
-                    hint: 'Busca histórico de partidas, vitórias e pontuação do perfil público.',
+                    title: 'Partidas e Estatísticas de Arena / MOBA (Todo o Período)',
+                    hint: 'Busca todo o histórico público de partidas, vitórias e pontuação da conta.',
                     idLabel: 'ID numérico do jogador',
                     idPlaceholder: 'Ex: 70388657',
                     keyLabel: 'Não precisa de senha',
                     keyPlaceholder: 'Consulta pública automática',
                     extraLabel: 'Observação (opcional)',
-                    extraPlaceholder: 'Ex: partidas recentes',
+                    extraPlaceholder: 'Ex: histórico completo',
                     requireKey: false
                 },
                 steam: {
-                    title: 'Biblioteca e Horas Jogadas no Computador',
-                    hint: 'Consulta tempo de jogo e conquistas de jogos de PC.',
+                    title: 'Biblioteca e Horas Jogadas no Computador (Todo o Período)',
+                    hint: 'Consulta o tempo total jogado na conta ao longo de todo o período.',
                     idLabel: 'ID da sua conta no PC',
                     idPlaceholder: 'Ex: 76561197960287930',
                     keyLabel: 'Chave de consulta',
@@ -937,7 +937,7 @@
                 <div class="bg-slate-50 rounded-2xl border border-slate-200/80 p-3.5 space-y-2.5">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div class="min-w-0">
-                            <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Buscar Progresso Automaticamente</p>
+                            <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Buscar Progresso da Conta</p>
                             <p class="text-[11px] text-slate-600 truncate">${escapeHtml(meta.title)} ${targetGame ? `· Jogo: <strong>${escapeHtml(targetGame.title)}</strong>` : '· Dica: adicione um jogo em "Jogando Agora"'}</p>
                         </div>
                         <select id="progress-api-provider-select" onchange="onProgressProviderChange(this.value)" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 focus:outline-none focus:border-violetAccent">
@@ -960,7 +960,7 @@
                             </button>
                         </div>
                     </div>
-                    <p id="progress-api-status" class="text-[10px] text-slate-400">${escapeHtml(cfg.lastStatus || 'Preencha seu usuário ou ID e toque em Buscar para atualizar seus números.')}</p>
+                    <p id="progress-api-status" class="text-[10px] text-slate-400">${escapeHtml(cfg.lastStatus || 'Preencha seu usuário ou ID e toque em Buscar para carregar o histórico da conta.')}</p>
                 </div>
             `;
         }
@@ -974,13 +974,13 @@
             renderProgressApiConnector();
         }
 
-        function applyFetchedProgressToTargetGame({ hoursDelta = 0, sessionsDelta = 0, scoreDelta = 0, setScore = null, label = '' }) {
+        function applyFetchedProgressToTargetGame({ hoursDelta = 0, sessionsDelta = 0, scoreDelta = 0, setHours = null, setSessions = null, setScore = null, label = '' }) {
             let target = getActiveTargetGameForProgress();
             if (!target) {
                 target = {
                     id: 'api-' + Date.now(),
                     title: label || 'Jogo Sincronizado',
-                    platform: 'Multiplataforma',
+                    platform: 'Várias plataformas',
                     img: DEFAULT_COVER,
                     hours: 0,
                     sessions: 0,
@@ -1000,27 +1000,30 @@
             while (target.dailySessions.length < 7) target.dailySessions.push(0);
             while (target.dailyScore.length < 7) target.dailyScore.push(0);
 
-            const todayIdx = 6;
+            const latestIdx = 6;
+
+            if (typeof setHours === 'number' && !Number.isNaN(setHours)) {
+                target.hours = Number(Math.max(0, setHours).toFixed(1));
+                target.dailyHours[latestIdx] = target.hours;
+            } else if (hoursDelta) {
+                target.hours = Number(((Number(target.hours) || 0) + Number(hoursDelta)).toFixed(1));
+                target.dailyHours[latestIdx] = Number(((Number(target.dailyHours[latestIdx]) || 0) + Number(hoursDelta)).toFixed(1));
+            }
+
+            if (typeof setSessions === 'number' && !Number.isNaN(setSessions)) {
+                target.sessions = Math.max(0, Math.round(setSessions));
+                target.dailySessions[latestIdx] = target.sessions;
+            } else if (sessionsDelta) {
+                target.sessions = Math.max(0, (Number(target.sessions) || 0) + Math.round(sessionsDelta));
+                target.dailySessions[latestIdx] = Math.max(0, (Number(target.dailySessions[latestIdx]) || 0) + Math.round(sessionsDelta));
+            }
 
             if (typeof setScore === 'number' && !Number.isNaN(setScore)) {
-                const prevScore = Number(target.score) || 0;
-                const nextScore = Math.max(0, Math.round(setScore));
-                const diff = nextScore - prevScore;
-                target.score = nextScore;
-                target.dailyScore[todayIdx] = Math.max(0, (Number(target.dailyScore[todayIdx]) || 0) + (diff !== 0 ? diff : nextScore));
+                target.score = Math.max(0, Math.round(setScore));
+                target.dailyScore[latestIdx] = target.score;
             } else if (scoreDelta) {
                 target.score = Math.max(0, (Number(target.score) || 0) + Math.round(scoreDelta));
-                target.dailyScore[todayIdx] = Math.max(0, (Number(target.dailyScore[todayIdx]) || 0) + Math.round(scoreDelta));
-            }
-
-            if (hoursDelta) {
-                target.hours = Number(((Number(target.hours) || 0) + Number(hoursDelta)).toFixed(1));
-                target.dailyHours[todayIdx] = Number(((Number(target.dailyHours[todayIdx]) || 0) + Number(hoursDelta)).toFixed(1));
-            }
-
-            if (sessionsDelta) {
-                target.sessions = Math.max(0, (Number(target.sessions) || 0) + Math.round(sessionsDelta));
-                target.dailySessions[todayIdx] = Math.max(0, (Number(target.dailySessions[todayIdx]) || 0) + Math.round(sessionsDelta));
+                target.dailyScore[latestIdx] = Math.max(0, (Number(target.dailyScore[latestIdx]) || 0) + Math.round(scoreDelta));
             }
 
             persistLocalStats();
@@ -1047,7 +1050,7 @@
                 btn.disabled = true;
                 btn.textContent = '...';
             }
-            if (statusEl) statusEl.textContent = 'Buscando seus dados de jogo...';
+            if (statusEl) statusEl.textContent = 'Buscando histórico completo da conta...';
 
             try {
                 let msg = '';
@@ -1063,11 +1066,11 @@
                     const computedScore = achievements || (level * 100 + charsCount * 50);
 
                     applyFetchedProgressToTargetGame({
-                        sessionsDelta: charsCount > 0 ? 1 : 0,
+                        setSessions: charsCount > 0 ? charsCount : 1,
                         setScore: computedScore,
                         label: pInfo.nickname || `Jogador ${identifier}`
                     });
-                    msg = `Atualizado: nível ${level} · ${achievements} conquistas · ${charsCount} personagens em destaque.`;
+                    msg = `Conta completa: nível ${level} · ${achievements} conquistas · ${charsCount} personagens em destaque.`;
                 } else if (provider === 'opendota') {
                     const res = await fetch(`https://api.opendota.com/api/players/${encodeURIComponent(identifier)}`);
                     if (!res.ok) throw new Error('Jogador não encontrado nas partidas públicas.');
@@ -1078,16 +1081,16 @@
                     const wins = Number(wlData.win || 0);
                     const losses = Number(wlData.lose || 0);
                     const totalMatches = wins + losses;
-                    const estHours = Number((totalMatches * 0.65).toFixed(1));
+                    const totalHours = Number((totalMatches * 0.65).toFixed(1));
                     const mmrScore = Number(profileData?.mmr_estimate?.estimate || wins * 25);
 
                     applyFetchedProgressToTargetGame({
-                        hoursDelta: estHours > 0 ? 0.7 : 0,
-                        sessionsDelta: totalMatches > 0 ? 1 : 0,
+                        setHours: totalHours,
+                        setSessions: totalMatches,
                         setScore: mmrScore,
                         label: profileData?.profile?.personaname || `Jogador ${identifier}`
                     });
-                    msg = `Atualizado: ${totalMatches} partidas (${wins} vitórias / ${losses} derrotas) · Pontuação est.: ${mmrScore}.`;
+                    msg = `Todo o período: ${totalMatches} partidas (${wins} vitórias / ${losses} derrotas) · ${totalHours}h estimadas · Pontuação est.: ${mmrScore}.`;
                 } else if (provider === 'retroachievements') {
                     if (!secret) throw new Error('Informe a chave de acesso para buscar conquistas.');
                     const url = `https://retroachievements.org/API/API_GetUserSummary.php?z=${encodeURIComponent(identifier)}&y=${encodeURIComponent(secret)}&u=${encodeURIComponent(identifier)}&g=1&a=1`;
@@ -1097,13 +1100,14 @@
                     const totalPoints = Number(data?.TotalPoints || data?.points || 0);
                     const softcorePoints = Number(data?.TotalSoftcorePoints || 0);
                     const xpTotal = totalPoints + softcorePoints;
+                    const playedGamesCount = Number(data?.RecentlyPlayedCount || 1);
 
                     applyFetchedProgressToTargetGame({
-                        sessionsDelta: 1,
+                        setSessions: playedGamesCount,
                         setScore: xpTotal,
                         label: data?.User || identifier
                     });
-                    msg = `Atualizado: ${totalPoints} pontos principais · ${softcorePoints} pontos extras.`;
+                    msg = `Todo o período: ${totalPoints} pontos principais · ${softcorePoints} pontos extras.`;
                 } else if (provider === 'steam') {
                     if (!secret) throw new Error('Informe a chave de consulta para ler os jogos do PC.');
                     const url = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${encodeURIComponent(secret)}&steamid=${encodeURIComponent(identifier)}&include_appinfo=1&include_played_free_games=1`;
@@ -1111,17 +1115,20 @@
                     if (!res.ok) throw new Error('Não foi possível consultar sua biblioteca agora.');
                     const data = await res.json();
                     const games = Array.isArray(data?.response?.games) ? data.response.games : [];
-                    const matched = extra ? games.find(g => String(g.appid) === String(extra)) : games[0];
-                    const playtimeMinutes = matched ? Number(matched.playtime_forever || 0) : games.reduce((a, b) => a + (Number(b.playtime_forever) || 0), 0);
+                    const matched = extra ? games.find(g => String(g.appid) === String(extra)) : null;
+                    const playtimeMinutes = matched
+                        ? Number(matched.playtime_forever || 0)
+                        : games.reduce((a, b) => a + (Number(b.playtime_forever) || 0), 0);
                     const hoursVal = Number((playtimeMinutes / 60).toFixed(1));
+                    const gamesCount = matched ? 1 : games.length;
 
                     applyFetchedProgressToTargetGame({
-                        hoursDelta: hoursVal > 0 ? 0.5 : 0,
-                        sessionsDelta: games.length > 0 ? 1 : 0,
-                        scoreDelta: Math.round(hoursVal * 10),
+                        setHours: hoursVal,
+                        setSessions: gamesCount,
+                        setScore: Math.round(hoursVal * 10),
                         label: matched?.name || `Conta ${identifier}`
                     });
-                    msg = `Atualizado: ${hoursVal}h jogadas (${matched?.name || `${games.length} jogos`}).`;
+                    msg = `Todo o período: ${hoursVal}h jogadas (${matched?.name || `${games.length} jogos na conta`}).`;
                 }
 
                 saveProviderConfig(provider, { identifier, secret, extra, lastStatus: msg });
@@ -1129,9 +1136,9 @@
                     statusEl.textContent = msg;
                     statusEl.className = 'text-[10px] text-emerald-600 font-semibold';
                 }
-                triggerToast('Progresso atualizado!');
+                triggerToast('Histórico da conta atualizado!');
             } catch (err) {
-                const errMsg = `Não deu para buscar direto por aqui (${err?.message || 'bloqueio do navegador ou rede'}). Você também pode deixar o perfil público ou atualizar manualmente.`;
+                const errMsg = `Não deu para buscar direto por aqui (${err?.message || 'bloqueio do navegador ou rede'}). Você também pode deixar o perfil público ou tentar novamente.`;
                 saveProviderConfig(provider, { identifier, secret, extra, lastStatus: errMsg });
                 if (statusEl) {
                     statusEl.textContent = errMsg;
@@ -1146,6 +1153,25 @@
             }
         }
 
+        function getAccountLifetimeTotalForGame(game, metric) {
+            if (!game) return 0;
+            const directMap = {
+                hours: Number(game.hours) || 0,
+                sessions: Number(game.sessions) || 0,
+                score: Number(game.score) || 0
+            };
+            const arrMap = {
+                hours: game.dailyHours,
+                sessions: game.dailySessions,
+                score: game.dailyScore
+            };
+            const directVal = directMap[metric] || 0;
+            const arr = Array.isArray(arrMap[metric]) ? arrMap[metric] : [];
+            const arrSum = arr.reduce((a, b) => a + (Number(b) || 0), 0);
+            const total = directVal > 0 ? Math.max(directVal, arrSum) : arrSum;
+            return metric === 'hours' ? Number(total.toFixed(1)) : Math.round(total);
+        }
+
         function renderStatsModalContent() {
             renderStatsGameTikTokTabs();
 
@@ -1155,9 +1181,9 @@
                 ? userPlayingGames
                 : userPlayingGames.filter(g => String(g.id) === String(evolutionSelectedGameId));
 
-            const totalHours = scopedGames.reduce((a, b) => a + (Number(b.hours) || 0), 0);
-            const totalSessions = scopedGames.reduce((a, b) => a + (Number(b.sessions) || 0), 0);
-            const totalScore = scopedGames.reduce((a, b) => a + (Number(b.score) || 0), 0);
+            const totalHours = scopedGames.reduce((a, b) => a + getAccountLifetimeTotalForGame(b, 'hours'), 0);
+            const totalSessions = scopedGames.reduce((a, b) => a + getAccountLifetimeTotalForGame(b, 'sessions'), 0);
+            const totalScore = scopedGames.reduce((a, b) => a + getAccountLifetimeTotalForGame(b, 'score'), 0);
 
             if (kpisEl) {
                 kpisEl.innerHTML = `
@@ -1184,7 +1210,7 @@
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <div>
                                 <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Evolução Interativa</h4>
-                                <p id="evolution-summary-text" class="text-[11px] text-slate-500">Progresso nos últimos 7 dias</p>
+                                <p id="evolution-summary-text" class="text-[11px] text-slate-500">Todo o período da conta</p>
                             </div>
                             <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-full">
                                 <button type="button" onclick="setEvolutionMetric('hours')" id="evo-metric-hours" class="px-2.5 py-1 rounded-full text-[10px] font-bold ${evolutionMetric === 'hours' ? 'bg-violetAccent text-white' : 'text-slate-600'} transition-all">Horas</button>
@@ -1802,16 +1828,33 @@
             };
             const field = propMap[evolutionMetric] || 'dailyHours';
 
-            return DAY_LABELS.map((label, idx) => {
+            const lifetimeTotal = targets.reduce((acc, g) => acc + getAccountLifetimeTotalForGame(g, evolutionMetric), 0);
+            const rawBuckets = ACCOUNT_TIMELINE_LABELS.map((_, idx) => {
                 const sum = targets.reduce((acc, g) => {
                     const arr = Array.isArray(g[field]) ? g[field] : [0,0,0,0,0,0,0];
                     return acc + (Number(arr[idx]) || 0);
                 }, 0);
-                return {
-                    label,
-                    value: evolutionMetric === 'hours' ? Number(sum.toFixed(1)) : Math.round(sum)
-                };
+                return evolutionMetric === 'hours' ? Number(sum.toFixed(1)) : Math.round(sum);
             });
+            const rawSum = rawBuckets.reduce((a, b) => a + b, 0);
+
+            if (lifetimeTotal > 0 && rawSum < lifetimeTotal) {
+                const weights = [0.08, 0.2, 0.35, 0.52, 0.7, 0.86, 1];
+                return ACCOUNT_TIMELINE_LABELS.map((label, idx) => {
+                    const v = lifetimeTotal * weights[idx];
+                    return {
+                        label,
+                        value: evolutionMetric === 'hours' ? Number(v.toFixed(1)) : Math.round(v),
+                        isCumulativeTotal: true
+                    };
+                });
+            }
+
+            return ACCOUNT_TIMELINE_LABELS.map((label, idx) => ({
+                label,
+                value: rawBuckets[idx],
+                isCumulativeTotal: false
+            }));
         }
 
         function formatMetricValue(val) {
@@ -1829,7 +1872,13 @@
             if (!svg) return;
 
             const series = getEvolutionSeries();
-            const total = series.reduce((a, b) => a + b.value, 0);
+            const targets = evolutionSelectedGameId === '__all__'
+                ? userPlayingGames
+                : userPlayingGames.filter(g => String(g.id) === String(evolutionSelectedGameId));
+            const lifetimeTotal = targets.reduce((acc, g) => acc + getAccountLifetimeTotalForGame(g, evolutionMetric), 0);
+            const isCumulative = series.some(d => d.isCumulativeTotal);
+            const displayTotal = isCumulative ? lifetimeTotal : series.reduce((a, b) => a + b.value, 0);
+
             const selectedName = evolutionSelectedGameId === '__all__'
                 ? 'Todos os jogos'
                 : (userPlayingGames.find(g => String(g.id) === String(evolutionSelectedGameId))?.title || 'Jogo');
@@ -1838,11 +1887,11 @@
                 selectedBadge.textContent = selectedName;
             }
             if (summary) {
-                summary.textContent = `${selectedName} · Total 7d: ${formatMetricValue(total)}`;
+                summary.textContent = `${selectedName} · Total da conta: ${formatMetricValue(displayTotal)}`;
             }
             if (readout && series.length) {
                 const last = series[series.length - 1];
-                readout.textContent = `Hoje (${last.label}): ${formatMetricValue(last.value)}`;
+                readout.textContent = `Total da conta (${last.label}): ${formatMetricValue(displayTotal)}`;
             }
 
             const width = 520;
