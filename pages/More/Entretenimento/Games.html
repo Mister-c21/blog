@@ -649,6 +649,7 @@
         const DAY_LABELS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
         let userPlayingGames = [];
+        let hasLoadedNetworkStats = false;
         let rawgSearchTimer = null;
         let rawgLatestSearchResults = [];
 
@@ -679,7 +680,7 @@
                 const raw = localStorage.getItem(STATS_STORAGE_KEY);
                 if (!raw) return;
                 const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed.games)) {
+                if (Array.isArray(parsed.games) && !hasLoadedNetworkStats) {
                     userPlayingGames = parsed.games;
                 }
             } catch {}
@@ -1017,7 +1018,7 @@
             }).join('');
         }
 
-        function selectRawgGameToPlaying(index) {
+        async function selectRawgGameToPlaying(index) {
             const item = rawgLatestSearchResults[index];
             if (!item) return;
 
@@ -1046,11 +1047,17 @@
             if (!document.getElementById('modal-comm-estatisticas')?.classList.contains('hidden')) {
                 renderStatsModalContent();
             }
-            syncUserStatsToNostr();
-            triggerToast(`${item.title} adicionado aos jogos que você está jogando!`);
+            const synced = await syncUserStatsToNostr();
+            if (synced) {
+                triggerToast(`${item.title} salvo na sua conta na rede!`);
+            } else if (!window.currentUserData?.privateKey) {
+                triggerToast(`${item.title} adicionado local (conecte sua conta com chave para salvar na rede).`);
+            } else {
+                triggerToast(`${item.title} adicionado (não foi possível confirmar nos relays agora).`);
+            }
         }
 
-        function removePlayingGame(gameId) {
+        async function removePlayingGame(gameId) {
             userPlayingGames = userPlayingGames.filter(g => String(g.id) !== String(gameId));
             if (String(evolutionSelectedGameId) === String(gameId)) {
                 evolutionSelectedGameId = '__all__';
@@ -1061,7 +1068,10 @@
             if (!document.getElementById('modal-comm-estatisticas')?.classList.contains('hidden')) {
                 renderStatsModalContent();
             }
-            syncUserStatsToNostr();
+            const synced = await syncUserStatsToNostr();
+            if (synced) {
+                triggerToast('Removido da sua conta na rede.');
+            }
         }
 
         function renderModalJogandoList() {
@@ -1623,10 +1633,12 @@
             svg.addEventListener('mouseleave', hidePoint);
         }
 
-        function syncUserStatsToNostr() {
+        async function syncUserStatsToNostr() {
             if (typeof window.publishGameStats === 'function' && window.currentUserData?.privateKey) {
-                window.publishGameStats(userPlayingGames);
+                const res = await window.publishGameStats(userPlayingGames);
+                return !!res;
             }
+            return false;
         }
 
         window.mergeCommunityNetworkPosts = function(networkPosts) {
@@ -1666,10 +1678,12 @@
 
         window.applyNetworkGameStats = function(remoteGames) {
             if (!Array.isArray(remoteGames)) return;
+            hasLoadedNetworkStats = true;
             userPlayingGames = remoteGames;
             persistLocalStats();
             if (!document.getElementById('modal-comm-jogando')?.classList.contains('hidden')) {
                 renderModalJogandoList();
+                renderRawgSearchResults();
             }
             if (!document.getElementById('modal-comm-estatisticas')?.classList.contains('hidden')) {
                 renderStatsModalContent();
