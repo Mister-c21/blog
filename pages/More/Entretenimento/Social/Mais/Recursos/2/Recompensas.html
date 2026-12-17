@@ -99,6 +99,10 @@
                                     <span>100 pts</span>
                                 </button>
                             </div>
+
+                            <button id="advance-next-btn" type="button" onclick="advanceNextFrequencyReward()" class="w-full mt-2.5 bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition">
+                                Antecipar próxima recompensa (40 pts)
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -136,6 +140,7 @@
         const ACCOUNT_CREATION_POINTS = 400;
         const TEN_LEVEL_BONUS_POINTS = 100;
         const RECOVER_MISSED_COST = 30;
+        const ADVANCE_NEXT_COST = 40;
         const RECLAIM_CURRENT_COST = 100;
         const LIVE_POLL_MS = 20000;
 
@@ -634,6 +639,23 @@
             return toNum(state.points, 0) >= RECLAIM_CURRENT_COST;
         }
 
+        function nextUnclaimedDayKey() {
+            const startDay = currentCycleDay() + 1;
+            for (let i = startDay; i <= 7; i++) {
+                const k = String(i);
+                if (!(state.claimedDays && state.claimedDays[k]) && !(state.missedDays && state.missedDays[k])) {
+                    return k;
+                }
+            }
+            return null;
+        }
+
+        function canAdvanceNextReward() {
+            const nextKey = nextUnclaimedDayKey();
+            if (!nextKey) return false;
+            return toNum(state.points, 0) >= ADVANCE_NEXT_COST;
+        }
+
         const WEEKDAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
         function renderFrequency() {
@@ -641,6 +663,7 @@
             const container = document.getElementById('frequency-days');
             const btn = document.getElementById('claim-freq-btn');
             const reclaimFloatingBtn = document.getElementById('reclaim-current-floating-btn');
+            const advanceBtn = document.getElementById('advance-next-btn');
             if (!container) return;
 
             const currentDay = currentCycleDay();
@@ -740,6 +763,23 @@
                 }
             }
 
+            if (advanceBtn) {
+                const nextKey = nextUnclaimedDayKey();
+                if (nextKey) {
+                    const nextLabel = WEEKDAY_LABELS[Number(nextKey) - 1] || '';
+                    const affordable = canAdvanceNextReward();
+                    advanceBtn.disabled = !affordable;
+                    advanceBtn.className = affordable
+                        ? 'w-full mt-2.5 bg-violet-50 border border-secondary text-secondary font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm hover:bg-violet-100 transition cursor-pointer'
+                        : 'w-full mt-2.5 bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition';
+                    advanceBtn.textContent = `Antecipar ${nextLabel} (${ADVANCE_NEXT_COST} pts)`;
+                } else {
+                    advanceBtn.disabled = true;
+                    advanceBtn.className = 'w-full mt-2.5 bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition';
+                    advanceBtn.textContent = `Sem próxima recompensa (${ADVANCE_NEXT_COST} pts)`;
+                }
+            }
+
             const hint = document.getElementById('freq-cycle-hint');
             if (hint && state.cycleStartDate) {
                 const end = addDays(state.cycleStartDate, 6);
@@ -782,6 +822,27 @@
             await persistAndSync();
             const extraMsg = bonusPoints > 0 ? ' e +' + bonusPoints + ' pontos (bônus de nível)!' : '';
             alert('Recompensa de ' + WEEKDAY_LABELS[dayIdx] + ' resgatada por ' + RECOVER_MISSED_COST + ' pontos! +' + xpGain + ' XP' + extraMsg);
+        };
+
+        window.advanceNextFrequencyReward = async function () {
+            ensureFrequencyCycle();
+            const nextKey = nextUnclaimedDayKey();
+            if (!nextKey) return;
+            if (!spendPoints(ADVANCE_NEXT_COST)) {
+                alert('Pontos insuficientes! São necessários ' + ADVANCE_NEXT_COST + ' pontos.');
+                return;
+            }
+            state.claimedDays[nextKey] = todayStr();
+            const dayIdx = Number(nextKey) - 1;
+            const xpGain = toNum(DAY_REWARDS[dayIdx], 0);
+            const dailyPointsGain = awardPoints(DAY_POINT_REWARDS[dayIdx] || 0);
+            const bonusPoints = applyXp(xpGain);
+            updateXpUI();
+            renderFrequency();
+            await persistAndSync();
+            const totalPts = dailyPointsGain + bonusPoints;
+            const ptsMsg = totalPts > 0 ? ' e +' + totalPts + ' pontos' : '';
+            alert('Recompensa de ' + WEEKDAY_LABELS[dayIdx] + ' antecipada por ' + ADVANCE_NEXT_COST + ' pontos! +' + xpGain + ' XP' + ptsMsg + '!');
         };
 
         window.reclaimCurrentFrequencyReward = async function () {
