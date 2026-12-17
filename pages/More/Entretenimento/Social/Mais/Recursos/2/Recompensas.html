@@ -88,18 +88,15 @@
                             </div>
 
                             <!-- Frequência (scroll no mobile, grid no desktop) -->
-                            <div id="frequency-days" class="flex space-x-2.5 lg:grid lg:grid-cols-7 lg:space-x-0 lg:gap-3 overflow-x-auto no-scrollbar pb-2 mb-4"></div>
+                            <div id="frequency-days" class="flex space-x-2.5 lg:grid lg:grid-cols-7 lg:space-x-0 lg:gap-3 overflow-x-auto no-scrollbar pt-2 pb-2 mb-4"></div>
 
-                            <button id="claim-freq-btn" onclick="claimFrequencyReward()" class="w-full bg-slate-100 text-slate-400 font-semibold py-3 lg:py-3.5 rounded-xl cursor-not-allowed transition">
-                                Pegar recompensa
-                            </button>
-
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2.5">
-                                <button id="recover-missed-btn" onclick="recoverMissedFrequencyReward()" class="w-full bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition">
-                                    Resgatar perdida (30 pts)
+                            <div class="relative w-full">
+                                <button id="claim-freq-btn" onclick="claimFrequencyReward()" class="w-full bg-slate-100 text-slate-400 font-semibold py-3 lg:py-3.5 rounded-xl cursor-not-allowed transition">
+                                    Pegar recompensa
                                 </button>
-                                <button id="reclaim-current-btn" onclick="reclaimCurrentFrequencyReward()" class="w-full bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition">
-                                    Resgatar atual de novo (100 pts)
+                                <button id="reclaim-current-floating-btn" type="button" onclick="reclaimCurrentFrequencyReward()" title="Resgatar recompensa atual novamente (100 pts)" class="hidden absolute -top-2.5 -right-2 z-10 h-7 px-2.5 rounded-full bg-secondary text-white text-[11px] font-mono font-bold shadow-md hover:bg-secondaryDark transition items-center gap-1 cursor-pointer">
+                                    <i class="fa-solid fa-rotate-right text-[10px]"></i>
+                                    <span>100 pts</span>
                                 </button>
                             </div>
                         </div>
@@ -631,22 +628,6 @@
             return true;
         }
 
-        function getFirstMissedDayKey() {
-            for (let i = 1; i <= 7; i++) {
-                const k = String(i);
-                if (state.missedDays && state.missedDays[k] && !(state.claimedDays && state.claimedDays[k])) {
-                    return k;
-                }
-            }
-            return null;
-        }
-
-        function canRecoverMissedReward() {
-            const missedKey = getFirstMissedDayKey();
-            if (!missedKey) return false;
-            return toNum(state.points, 0) >= RECOVER_MISSED_COST;
-        }
-
         function canReclaimCurrentReward() {
             const dayKey = String(currentCycleDay());
             if (!state.claimedDays || !state.claimedDays[dayKey]) return false;
@@ -659,8 +640,7 @@
             ensureFrequencyCycle();
             const container = document.getElementById('frequency-days');
             const btn = document.getElementById('claim-freq-btn');
-            const recoverBtn = document.getElementById('recover-missed-btn');
-            const reclaimBtn = document.getElementById('reclaim-current-btn');
+            const reclaimFloatingBtn = document.getElementById('reclaim-current-floating-btn');
             if (!container) return;
 
             const currentDay = currentCycleDay();
@@ -674,20 +654,31 @@
                 const isToday = i === currentDay;
                 const weekday = WEEKDAY_LABELS[i - 1];
 
-                let classes = 'rounded-xl p-3.5 flex flex-col items-center justify-center min-w-[75px] lg:min-w-0 flex-shrink-0 ';
+                let classes = 'relative rounded-xl p-3.5 flex flex-col items-center justify-center min-w-[75px] lg:min-w-0 flex-shrink-0 ';
                 let icon = '';
                 let xpClass = 'text-xs font-bold';
                 let dayClass = 'text-[10px] mt-1';
+                let floatingMissedHtml = '';
 
                 if (claimed) {
                     classes += 'bg-secondary text-white shadow-sm';
                     icon = '<i class="fa-solid fa-check mb-1.5 text-sm"></i>';
                     dayClass += ' opacity-80';
                 } else if (missed) {
-                    classes += 'bg-slate-100 border border-slate-200 text-slate-400 opacity-60';
+                    classes += 'bg-slate-100 border border-slate-200 text-slate-400 opacity-75';
                     icon = '<i class="fa-solid fa-xmark mb-1.5 text-sm text-red-400"></i>';
                     xpClass += ' line-through';
                     dayClass += ' text-slate-400';
+                    const canAfford = toNum(state.points, 0) >= RECOVER_MISSED_COST;
+                    const badgeStyle = canAfford
+                        ? 'bg-secondary text-white hover:bg-secondaryDark cursor-pointer'
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed';
+                    floatingMissedHtml = `
+                        <button type="button" onclick="recoverMissedDay('${key}')" title="Resgatar ${weekday} perdida por ${RECOVER_MISSED_COST} pts" class="absolute -top-2 -right-2 z-10 h-6 px-1.5 rounded-full text-[10px] font-mono font-bold shadow-sm transition inline-flex items-center gap-1 ${badgeStyle}">
+                            <i class="fa-solid fa-rotate-left text-[9px]"></i>
+                            <span>${RECOVER_MISSED_COST}</span>
+                        </button>
+                    `;
                 } else if (isToday) {
                     classes += 'bg-violet-50 border-2 border-secondary text-slate-700';
                     icon = i === 7
@@ -704,6 +695,7 @@
 
                 html += `
                     <div class="${classes}">
+                        ${floatingMissedHtml}
                         ${icon}
                         <span class="${xpClass}">${xp}xp</span>
                         <span class="${dayClass}">${weekday}</span>
@@ -731,35 +723,20 @@
                 }
             }
 
-            if (recoverBtn) {
-                const missedKey = getFirstMissedDayKey();
-                if (canRecoverMissedReward() && missedKey) {
-                    const missedLabel = WEEKDAY_LABELS[Number(missedKey) - 1] || '';
-                    recoverBtn.disabled = false;
-                    recoverBtn.className = 'w-full bg-violet-50 border border-secondary text-secondary font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm hover:bg-violet-100 transition cursor-pointer';
-                    recoverBtn.textContent = `Resgatar ${missedLabel} perdida (${RECOVER_MISSED_COST} pts)`;
-                } else {
-                    recoverBtn.disabled = true;
-                    recoverBtn.className = 'w-full bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition';
-                    recoverBtn.textContent = missedKey
-                        ? `Resgatar perdida (${RECOVER_MISSED_COST} pts)`
-                        : 'Sem recompensa perdida';
-                }
-            }
-
-            if (reclaimBtn) {
+            if (reclaimFloatingBtn) {
                 const dayKey = String(currentCycleDay());
                 const alreadyClaimedToday = !!(state.claimedDays && state.claimedDays[dayKey]);
-                if (canReclaimCurrentReward()) {
-                    reclaimBtn.disabled = false;
-                    reclaimBtn.className = 'w-full bg-secondary/10 border border-secondary/40 text-secondary font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm hover:bg-secondary/20 transition cursor-pointer';
-                    reclaimBtn.textContent = `Resgatar atual de novo (${RECLAIM_CURRENT_COST} pts)`;
+                if (alreadyClaimedToday) {
+                    reclaimFloatingBtn.classList.remove('hidden');
+                    reclaimFloatingBtn.classList.add('inline-flex');
+                    const affordable = canReclaimCurrentReward();
+                    reclaimFloatingBtn.disabled = !affordable;
+                    reclaimFloatingBtn.className = affordable
+                        ? 'absolute -top-2.5 -right-2 z-10 h-7 px-2.5 rounded-full bg-secondary text-white text-[11px] font-mono font-bold shadow-md hover:bg-secondaryDark transition inline-flex items-center gap-1 cursor-pointer'
+                        : 'absolute -top-2.5 -right-2 z-10 h-7 px-2.5 rounded-full bg-slate-200 text-slate-400 text-[11px] font-mono font-bold shadow-xs inline-flex items-center gap-1 cursor-not-allowed';
                 } else {
-                    reclaimBtn.disabled = true;
-                    reclaimBtn.className = 'w-full bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition';
-                    reclaimBtn.textContent = alreadyClaimedToday
-                        ? `Resgatar atual de novo (${RECLAIM_CURRENT_COST} pts)`
-                        : 'Resgate hoje primeiro';
+                    reclaimFloatingBtn.classList.add('hidden');
+                    reclaimFloatingBtn.classList.remove('inline-flex');
                 }
             }
 
@@ -787,17 +764,17 @@
             alert('+' + xpGain + ' XP' + ptsMsg + ' resgatados (' + WEEKDAY_LABELS[day - 1] + ')!');
         };
 
-        window.recoverMissedFrequencyReward = async function () {
+        window.recoverMissedDay = async function (dayKey) {
             ensureFrequencyCycle();
-            const missedKey = getFirstMissedDayKey();
-            if (!missedKey) return;
+            const key = String(dayKey || '');
+            if (!state.missedDays || !state.missedDays[key] || (state.claimedDays && state.claimedDays[key])) return;
             if (!spendPoints(RECOVER_MISSED_COST)) {
                 alert('Pontos insuficientes! São necessários ' + RECOVER_MISSED_COST + ' pontos.');
                 return;
             }
-            delete state.missedDays[missedKey];
-            state.claimedDays[missedKey] = todayStr();
-            const dayIdx = Number(missedKey) - 1;
+            delete state.missedDays[key];
+            state.claimedDays[key] = todayStr();
+            const dayIdx = Number(key) - 1;
             const xpGain = toNum(DAY_REWARDS[dayIdx], 0);
             const bonusPoints = applyXp(xpGain);
             updateXpUI();
