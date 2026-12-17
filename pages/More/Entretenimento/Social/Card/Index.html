@@ -237,9 +237,13 @@
                                     </div>
 
                                     <div class="flex items-center justify-between gap-2">
-                                        <div class="flex items-center space-x-1.5 bg-white/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-white shadow-2xs inline-flex max-w-[230px]">
+                                        <div class="flex items-center space-x-1.5 bg-white/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-white shadow-2xs inline-flex max-w-[210px]">
                                             <i class="fa-solid fa-fingerprint text-[9px] text-blueviolet shrink-0"></i>
                                             <span id="card-npub-badge" class="font-mono font-semibold text-[9px] text-slate-700 truncate">npub...</span>
+                                        </div>
+                                        <div id="card-points-badge" class="flex items-center space-x-1 bg-white/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-white shadow-2xs shrink-0">
+                                            <i class="fa-solid fa-coins text-[9px] text-amber-500 shrink-0"></i>
+                                            <span id="card-points-value" class="font-mono font-bold text-[9px] text-slate-800">— LP</span>
                                         </div>
                                     </div>
                                 </div>
@@ -404,6 +408,7 @@
         const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band', 'wss://relay.primal.net'];
         const REWARDS_KIND = 30078;
         const REWARDS_D_TAG = 'violet-rewards-v1';
+        const WALLET_D_TAG = 'lorepoints_wallet_v1';
         const ACTIVE_BRANCH_KEY = 'nostr_active_branch_id';
         const PRIVACY_KEY = 'nostr_privacy_prefs';
         const SCANNED_CONTACTS_KEY = 'lorespace_scanned_contacts';
@@ -425,7 +430,8 @@
             selectedChannelId: 'npub',
             level: null,
             xp: null,
-            rank: null
+            rank: null,
+            pointsBalance: null
         };
 
         let html5QrCode = null;
@@ -435,6 +441,60 @@
         function toNum(v, fallback) {
             const n = Number(v);
             return Number.isFinite(n) ? n : fallback;
+        }
+
+        function getLocalPointsBalance(pubkeyHex) {
+            if (!pubkeyHex) return null;
+            try {
+                const raw = localStorage.getItem(`lorepoints_credits_balance_${String(pubkeyHex).toLowerCase()}`);
+                if (raw === null) return null;
+                const parsed = Number(raw);
+                return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+            } catch {
+                return null;
+            }
+        }
+
+        function renderPointsUI() {
+            const el = document.getElementById('card-points-value');
+            if (!el) return;
+            if (!state.sessionActive || state.pointsBalance === null || !Number.isFinite(state.pointsBalance)) {
+                el.textContent = '0 LP';
+                return;
+            }
+            el.textContent = `${Number(state.pointsBalance).toLocaleString('pt-BR')} LP`;
+        }
+
+        async function fetchPointsBalanceForPubkey(targetPubkeyHex) {
+            const localBal = getLocalPointsBalance(targetPubkeyHex);
+            let bestBal = localBal;
+            if (!targetPubkeyHex) return bestBal ?? 0;
+
+            try {
+                const events = await pool.querySync(RELAYS, {
+                    kinds: [REWARDS_KIND],
+                    authors: [String(targetPubkeyHex).toLowerCase()],
+                    '#d': [WALLET_D_TAG],
+                    limit: 5
+                });
+                if (events && events.length) {
+                    events.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+                    for (const ev of events) {
+                        if (!ev?.content) continue;
+                        try {
+                            const data = JSON.parse(ev.content);
+                            const bal = Number(data?.balance);
+                            if (Number.isFinite(bal) && bal >= 0) {
+                                bestBal = bestBal === null ? bal : Math.max(bestBal, bal);
+                                break;
+                            }
+                        } catch {}
+                    }
+                }
+            } catch (e) {
+                console.warn('Erro ao buscar saldo de pontos na rede:', e);
+            }
+            return bestBal ?? 0;
         }
 
         function sortRanking(rows) {
@@ -884,6 +944,7 @@
                 document.getElementById('branch-pills-bar').innerHTML = '';
                 renderContactInfoList({});
                 renderRankUI();
+                renderPointsUI();
                 state.channels = [];
                 return;
             }
@@ -946,6 +1007,7 @@
 
             renderContactInfoList(state.person);
             renderRankUI();
+            renderPointsUI();
             state.channels = buildChannels(state.person, state.npub, username);
             renderBranchPills();
         }
@@ -1223,12 +1285,23 @@
                 state.level = null;
                 state.xp = null;
                 state.rank = null;
+                state.pointsBalance = null;
                 if (syncBadge) syncBadge.innerHTML = '<i class="fa-solid fa-star text-amber-500 text-[9px]"></i>Sem sessão';
                 renderAll();
                 return;
             }
 
+            state.pointsBalance = getLocalPointsBalance(state.pubkeyHex);
             renderAll();
+
+            const pointsPromise = fetchPointsBalanceForPubkey(state.pubkeyHex)
+                .then(bal => {
+                    state.pointsBalance = bal;
+                    renderPointsUI();
+                })
+                .catch(e => {
+                    console.warn('Erro ao carregar saldo de pontos:', e);
+                });
 
             const rankPromise = fetchRewardsRankForPubkey(state.pubkeyHex)
                 .then(rankData => {
@@ -1271,7 +1344,7 @@
                 renderAll();
             }
 
-            await rankPromise;
+            await Promise.all([rankPromise, pointsPromise]);
         }
 
         /* ===== Interação 3D do card (fluidez framerate-independent) ===== */
