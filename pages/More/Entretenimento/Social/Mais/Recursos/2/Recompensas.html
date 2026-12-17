@@ -99,10 +99,6 @@
                                     <span>100 pts</span>
                                 </button>
                             </div>
-
-                            <button id="advance-next-btn" type="button" onclick="advanceNextFrequencyReward()" class="w-full mt-2.5 bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition">
-                                Antecipar próxima recompensa (40 pts)
-                            </button>
                         </div>
                     </div>
                 </div>
@@ -650,12 +646,6 @@
             return null;
         }
 
-        function canAdvanceNextReward() {
-            const nextKey = nextUnclaimedDayKey();
-            if (!nextKey) return false;
-            return toNum(state.points, 0) >= ADVANCE_NEXT_COST;
-        }
-
         const WEEKDAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
         function renderFrequency() {
@@ -663,10 +653,10 @@
             const container = document.getElementById('frequency-days');
             const btn = document.getElementById('claim-freq-btn');
             const reclaimFloatingBtn = document.getElementById('reclaim-current-floating-btn');
-            const advanceBtn = document.getElementById('advance-next-btn');
             if (!container) return;
 
             const currentDay = currentCycleDay();
+            const nextKey = nextUnclaimedDayKey();
             let html = '';
 
             for (let i = 1; i <= 7; i++) {
@@ -675,13 +665,14 @@
                 const claimed = !!state.claimedDays[key];
                 const missed = !!state.missedDays[key];
                 const isToday = i === currentDay;
+                const isNextAdvanceable = !claimed && !missed && !isToday && key === nextKey;
                 const weekday = WEEKDAY_LABELS[i - 1];
 
                 let classes = 'relative rounded-xl p-3.5 flex flex-col items-center justify-center min-w-[75px] lg:min-w-0 flex-shrink-0 ';
                 let icon = '';
                 let xpClass = 'text-xs font-bold';
                 let dayClass = 'text-[10px] mt-1';
-                let floatingMissedHtml = '';
+                let floatingBadgeHtml = '';
 
                 if (claimed) {
                     classes += 'bg-secondary text-white shadow-sm';
@@ -696,7 +687,7 @@
                     const badgeStyle = canAfford
                         ? 'bg-secondary text-white hover:bg-secondaryDark cursor-pointer'
                         : 'bg-slate-200 text-slate-400 cursor-not-allowed';
-                    floatingMissedHtml = `
+                    floatingBadgeHtml = `
                         <button type="button" onclick="recoverMissedDay('${key}')" title="Resgatar ${weekday} perdida por ${RECOVER_MISSED_COST} pts" class="absolute -top-2 -right-2 z-10 h-6 px-1.5 rounded-full text-[10px] font-mono font-bold shadow-sm transition inline-flex items-center gap-1 ${badgeStyle}">
                             <i class="fa-solid fa-rotate-left text-[9px]"></i>
                             <span>${RECOVER_MISSED_COST}</span>
@@ -714,11 +705,23 @@
                         ? '<i class="fa-solid fa-gift text-secondary mb-1.5 text-sm"></i>'
                         : '<i class="fa-solid fa-star text-secondary mb-1.5 text-sm"></i>';
                     dayClass += ' text-slate-400';
+                    if (isNextAdvanceable) {
+                        const canAffordNext = toNum(state.points, 0) >= ADVANCE_NEXT_COST;
+                        const nextBadgeStyle = canAffordNext
+                            ? 'bg-secondary text-white hover:bg-secondaryDark cursor-pointer'
+                            : 'bg-slate-200 text-slate-400 cursor-not-allowed';
+                        floatingBadgeHtml = `
+                            <button type="button" onclick="advanceNextDay('${key}')" title="Antecipar ${weekday} por ${ADVANCE_NEXT_COST} pts" class="absolute -top-2 -right-2 z-10 h-6 px-1.5 rounded-full text-[10px] font-mono font-bold shadow-sm transition inline-flex items-center gap-1 ${nextBadgeStyle}">
+                                <i class="fa-solid fa-forward text-[9px]"></i>
+                                <span>${ADVANCE_NEXT_COST}</span>
+                            </button>
+                        `;
+                    }
                 }
 
                 html += `
                     <div class="${classes}">
-                        ${floatingMissedHtml}
+                        ${floatingBadgeHtml}
                         ${icon}
                         <span class="${xpClass}">${xp}xp</span>
                         <span class="${dayClass}">${weekday}</span>
@@ -760,23 +763,6 @@
                 } else {
                     reclaimFloatingBtn.classList.add('hidden');
                     reclaimFloatingBtn.classList.remove('inline-flex');
-                }
-            }
-
-            if (advanceBtn) {
-                const nextKey = nextUnclaimedDayKey();
-                if (nextKey) {
-                    const nextLabel = WEEKDAY_LABELS[Number(nextKey) - 1] || '';
-                    const affordable = canAdvanceNextReward();
-                    advanceBtn.disabled = !affordable;
-                    advanceBtn.className = affordable
-                        ? 'w-full mt-2.5 bg-violet-50 border border-secondary text-secondary font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm hover:bg-violet-100 transition cursor-pointer'
-                        : 'w-full mt-2.5 bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition';
-                    advanceBtn.textContent = `Antecipar ${nextLabel} (${ADVANCE_NEXT_COST} pts)`;
-                } else {
-                    advanceBtn.disabled = true;
-                    advanceBtn.className = 'w-full mt-2.5 bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition';
-                    advanceBtn.textContent = `Sem próxima recompensa (${ADVANCE_NEXT_COST} pts)`;
                 }
             }
 
@@ -824,16 +810,17 @@
             alert('Recompensa de ' + WEEKDAY_LABELS[dayIdx] + ' resgatada por ' + RECOVER_MISSED_COST + ' pontos! +' + xpGain + ' XP' + extraMsg);
         };
 
-        window.advanceNextFrequencyReward = async function () {
+        window.advanceNextDay = async function (dayKey) {
             ensureFrequencyCycle();
             const nextKey = nextUnclaimedDayKey();
-            if (!nextKey) return;
+            const key = String(dayKey || nextKey || '');
+            if (!key || key !== nextKey) return;
             if (!spendPoints(ADVANCE_NEXT_COST)) {
                 alert('Pontos insuficientes! São necessários ' + ADVANCE_NEXT_COST + ' pontos.');
                 return;
             }
-            state.claimedDays[nextKey] = todayStr();
-            const dayIdx = Number(nextKey) - 1;
+            state.claimedDays[key] = todayStr();
+            const dayIdx = Number(key) - 1;
             const xpGain = toNum(DAY_REWARDS[dayIdx], 0);
             const dailyPointsGain = awardPoints(DAY_POINT_REWARDS[dayIdx] || 0);
             const bonusPoints = applyXp(xpGain);
