@@ -316,7 +316,7 @@
                         </div>
                         <div>
                             <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Estatísticas de Evolução</h3>
-                            <p class="text-[11px] text-slate-500">Resumo detalhado e gráfico interativo de desempenho.</p>
+                            <p class="text-[11px] text-slate-500">Resumo detalhado, sincronização por APIs de progresso e gráfico interativo.</p>
                         </div>
                     </div>
                     <button type="button" onclick="closeCommunityModal('estatisticas')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center">
@@ -326,6 +326,7 @@
 
                 <div id="stats-tiktok-game-tabs" class="overflow-x-auto no-scrollbar border-b border-slate-200/80 pb-2 shrink-0"></div>
                 <div id="modal-stats-kpis" class="grid grid-cols-3 gap-2.5 shrink-0"></div>
+                <div id="modal-progress-api-connector" class="shrink-0"></div>
                 <div id="modal-stats-chart-host" class="space-y-3 flex-1 flex flex-col"></div>
             </div>
         </div>
@@ -616,6 +617,7 @@
     <script>
         const DEFAULT_COVER = 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=600&q=80';
         const STATS_STORAGE_KEY = 'loresocial_user_game_stats_v1';
+        const PROGRESS_PROVIDERS_KEY = 'loresocial_progress_providers_v1';
         const RAWG_PUBLIC_API_KEY = 'c542e67aec3a4340908f9de9e86038af';
 
         let gamesList = [];
@@ -651,6 +653,7 @@
 
         let evolutionMetric = 'hours';
         let evolutionSelectedGameId = '__all__';
+        let progressProviderConfigs = {};
 
         const consolePlatformsList = ['todos', 'gba', 'ps1', 'ps2', 'snes', 'nes', 'nds', '3ds', 'master-system', 'mega-drive', 'sega-saturn', 'dreamcast', 'game-gear', 'mame', 'neo-geo', 'cps1', 'cps2', 'cps3'];
 
@@ -663,6 +666,7 @@
 
         document.addEventListener('DOMContentLoaded', () => {
             loadLocalStats();
+            loadProgressProviderConfigs();
             renderSkeletonGrid();
             filterCategory('todos');
             renderGameUpdatesFeed();
@@ -685,6 +689,22 @@
         function persistLocalStats() {
             try {
                 localStorage.setItem(STATS_STORAGE_KEY, JSON.stringify({ games: userPlayingGames }));
+            } catch {}
+        }
+
+        function loadProgressProviderConfigs() {
+            try {
+                const raw = localStorage.getItem(PROGRESS_PROVIDERS_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed === 'object') progressProviderConfigs = parsed;
+                }
+            } catch {}
+        }
+
+        function persistProgressProviderConfigs() {
+            try {
+                localStorage.setItem(PROGRESS_PROVIDERS_KEY, JSON.stringify(progressProviderConfigs));
             } catch {}
         }
 
@@ -796,6 +816,8 @@
             if (which === 'estatisticas') {
                 const tabsEl = document.getElementById('stats-tiktok-game-tabs');
                 if (tabsEl) tabsEl.innerHTML = '';
+                const connEl = document.getElementById('modal-progress-api-connector');
+                if (connEl) connEl.innerHTML = '';
                 const chartHost = document.getElementById('modal-stats-chart-host');
                 if (chartHost) chartHost.innerHTML = '';
             } else if (which === 'jogando') {
@@ -836,6 +858,298 @@
             `;
         }
 
+        /* ===== CONECTOR DE APIS DE PROGRESSO (RETROACHIEVEMENTS, ENKA.NETWORK, OPENDOTA, STEAM) ===== */
+        function getActiveTargetGameForProgress() {
+            if (evolutionSelectedGameId !== '__all__') {
+                return userPlayingGames.find(g => String(g.id) === String(evolutionSelectedGameId)) || null;
+            }
+            return userPlayingGames[0] || null;
+        }
+
+        function getSavedProviderConfig(provider) {
+            const target = getActiveTargetGameForProgress();
+            const key = target ? `${provider}::${target.id}` : `${provider}::__global`;
+            return progressProviderConfigs[key] || progressProviderConfigs[`${provider}::__global`] || {};
+        }
+
+        function saveProviderConfig(provider, patch) {
+            const target = getActiveTargetGameForProgress();
+            const key = target ? `${provider}::${target.id}` : `${provider}::__global`;
+            progressProviderConfigs[key] = { ...(progressProviderConfigs[key] || {}), ...patch };
+            progressProviderConfigs[`${provider}::__global`] = { ...(progressProviderConfigs[`${provider}::__global`] || {}), ...patch };
+            persistProgressProviderConfigs();
+        }
+
+        function renderProgressApiConnector() {
+            const host = document.getElementById('modal-progress-api-connector');
+            if (!host) return;
+
+            const targetGame = getActiveTargetGameForProgress();
+            const currentProvider = (targetGame && progressProviderConfigs[`active::${targetGame.id}`]) || progressProviderConfigs['active::__global'] || 'retroachievements';
+            const cfg = getSavedProviderConfig(currentProvider);
+
+            const fieldsByProvider = {
+                retroachievements: {
+                    title: 'RetroAchievements (Conquistas & Pontos de Console)',
+                    hint: 'API oficial da comunidade para progresso/conquistas de emuladores e consoles.',
+                    idLabel: 'Usuário RetroAchievements',
+                    idPlaceholder: 'Ex: Scott',
+                    keyLabel: 'Web API Key (RA)',
+                    keyPlaceholder: 'Sua chave da API RetroAchievements',
+                    extraLabel: 'Game ID (opcional)',
+                    extraPlaceholder: 'Ex: 1446 (ou deixe vazio para perfil)',
+                    requireKey: true
+                },
+                enka: {
+                    title: 'Enka.Network (Vitrine Pública — Genshin / HSR / ZZZ)',
+                    hint: 'Consulta dados públicos expostos pelo UID do jogador (nível, personagens, status).',
+                    idLabel: 'UID do Jogador',
+                    idPlaceholder: 'Ex: 600000001',
+                    keyLabel: 'Endpoint / Nota',
+                    keyPlaceholder: 'Público via enka.network/api/uid/{uid}',
+                    extraLabel: 'Jogo HoYoverse',
+                    extraPlaceholder: 'Ex: Genshin Impact',
+                    requireKey: false
+                },
+                opendota: {
+                    title: 'OpenDota API (Partidas & Estatísticas Dota 2)',
+                    hint: 'API aberta e gratuita da comunidade para partidas e winrate no Dota 2.',
+                    idLabel: 'Steam32 / Account ID',
+                    idPlaceholder: 'Ex: 70388657',
+                    keyLabel: 'API Key (opcional)',
+                    keyPlaceholder: 'Opcional para consultas básicas',
+                    extraLabel: 'Filtro (opcional)',
+                    extraPlaceholder: 'Ex: recentes',
+                    requireKey: false
+                },
+                steam: {
+                    title: 'Steam Web API (Horas Jogadas & Conquistas PC/Indies)',
+                    hint: 'Requer Steam Web API Key e SteamID64 (ou proxy backend por restrição CORS do navegador).',
+                    idLabel: 'SteamID64',
+                    idPlaceholder: 'Ex: 76561197960287930',
+                    keyLabel: 'Steam Web API Key',
+                    keyPlaceholder: 'Chave Steam Web API',
+                    extraLabel: 'AppID do Jogo (opcional)',
+                    extraPlaceholder: 'Ex: 570',
+                    requireKey: true
+                }
+            };
+
+            const meta = fieldsByProvider[currentProvider] || fieldsByProvider.retroachievements;
+
+            host.innerHTML = `
+                <div class="bg-slate-50 rounded-2xl border border-slate-200/80 p-3.5 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="min-w-0">
+                            <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Sincronizar Progresso via API</p>
+                            <p class="text-[11px] text-slate-600 truncate">${escapeHtml(meta.title)} ${targetGame ? `· Alvo: <strong>${escapeHtml(targetGame.title)}</strong>` : '· Adicione um jogo em "Jogando Agora"'}</p>
+                        </div>
+                        <select id="progress-api-provider-select" onchange="onProgressProviderChange(this.value)" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 focus:outline-none focus:border-violetAccent">
+                            <option value="retroachievements" ${currentProvider === 'retroachievements' ? 'selected' : ''}>RetroAchievements</option>
+                            <option value="enka" ${currentProvider === 'enka' ? 'selected' : ''}>Enka.Network (UID)</option>
+                            <option value="opendota" ${currentProvider === 'opendota' ? 'selected' : ''}>OpenDota API</option>
+                            <option value="steam" ${currentProvider === 'steam' ? 'selected' : ''}>Steam Web API</option>
+                        </select>
+                    </div>
+
+                    <p class="text-[10px] text-slate-500">${escapeHtml(meta.hint)}</p>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input type="text" id="progress-api-identifier" value="${escapeHtml(cfg.identifier || '')}" placeholder="${escapeHtml(meta.idPlaceholder)}" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-violetAccent">
+                        <input type="text" id="progress-api-secret" value="${escapeHtml(cfg.secret || '')}" placeholder="${escapeHtml(meta.keyPlaceholder)}" ${meta.requireKey ? '' : 'disabled'} class="px-3 py-2 rounded-xl ${meta.requireKey ? 'bg-white text-slate-800' : 'bg-slate-100 text-slate-400'} border border-slate-200 text-xs font-medium placeholder-slate-400 focus:outline-none focus:border-violetAccent">
+                        <div class="flex gap-1.5">
+                            <input type="text" id="progress-api-extra" value="${escapeHtml(cfg.extra || '')}" placeholder="${escapeHtml(meta.extraPlaceholder)}" class="min-w-0 flex-1 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-violetAccent">
+                            <button type="button" id="progress-api-sync-btn" onclick="syncProgressFromSelectedApi()" class="px-3.5 py-2 rounded-xl bg-violetAccent hover:bg-violet-700 text-white text-xs font-bold shrink-0 transition-all">
+                                Sincronizar
+                            </button>
+                        </div>
+                    </div>
+                    <p id="progress-api-status" class="text-[10px] text-slate-400">${escapeHtml(cfg.lastStatus || 'Pronto para buscar progresso e salvar nas suas estatísticas.')}</p>
+                </div>
+            `;
+        }
+
+        function onProgressProviderChange(provider) {
+            const targetGame = getActiveTargetGameForProgress();
+            const key = targetGame ? `active::${targetGame.id}` : 'active::__global';
+            progressProviderConfigs[key] = provider;
+            progressProviderConfigs['active::__global'] = provider;
+            persistProgressProviderConfigs();
+            renderProgressApiConnector();
+        }
+
+        function applyFetchedProgressToTargetGame({ hoursDelta = 0, sessionsDelta = 0, scoreDelta = 0, setScore = null, label = '' }) {
+            let target = getActiveTargetGameForProgress();
+            if (!target) {
+                target = {
+                    id: 'api-' + Date.now(),
+                    title: label || 'Jogo Sincronizado',
+                    platform: 'Multiplataforma',
+                    img: DEFAULT_COVER,
+                    hours: 0,
+                    sessions: 0,
+                    score: 0,
+                    dailyHours: [0, 0, 0, 0, 0, 0, 0],
+                    dailySessions: [0, 0, 0, 0, 0, 0, 0],
+                    dailyScore: [0, 0, 0, 0, 0, 0, 0]
+                };
+                userPlayingGames.unshift(target);
+                evolutionSelectedGameId = String(target.id);
+            }
+
+            target.dailyHours = Array.isArray(target.dailyHours) ? target.dailyHours.slice(0, 7) : [0,0,0,0,0,0,0];
+            target.dailySessions = Array.isArray(target.dailySessions) ? target.dailySessions.slice(0, 7) : [0,0,0,0,0,0,0];
+            target.dailyScore = Array.isArray(target.dailyScore) ? target.dailyScore.slice(0, 7) : [0,0,0,0,0,0,0];
+            while (target.dailyHours.length < 7) target.dailyHours.push(0);
+            while (target.dailySessions.length < 7) target.dailySessions.push(0);
+            while (target.dailyScore.length < 7) target.dailyScore.push(0);
+
+            const todayIdx = 6;
+
+            if (typeof setScore === 'number' && !Number.isNaN(setScore)) {
+                const prevScore = Number(target.score) || 0;
+                const nextScore = Math.max(0, Math.round(setScore));
+                const diff = nextScore - prevScore;
+                target.score = nextScore;
+                target.dailyScore[todayIdx] = Math.max(0, (Number(target.dailyScore[todayIdx]) || 0) + (diff !== 0 ? diff : nextScore));
+            } else if (scoreDelta) {
+                target.score = Math.max(0, (Number(target.score) || 0) + Math.round(scoreDelta));
+                target.dailyScore[todayIdx] = Math.max(0, (Number(target.dailyScore[todayIdx]) || 0) + Math.round(scoreDelta));
+            }
+
+            if (hoursDelta) {
+                target.hours = Number(((Number(target.hours) || 0) + Number(hoursDelta)).toFixed(1));
+                target.dailyHours[todayIdx] = Number(((Number(target.dailyHours[todayIdx]) || 0) + Number(hoursDelta)).toFixed(1));
+            }
+
+            if (sessionsDelta) {
+                target.sessions = Math.max(0, (Number(target.sessions) || 0) + Math.round(sessionsDelta));
+                target.dailySessions[todayIdx] = Math.max(0, (Number(target.dailySessions[todayIdx]) || 0) + Math.round(sessionsDelta));
+            }
+
+            persistLocalStats();
+            renderStatsModalContent();
+            syncUserStatsToNostr().catch(() => {});
+        }
+
+        async function syncProgressFromSelectedApi() {
+            const provider = document.getElementById('progress-api-provider-select')?.value || 'retroachievements';
+            const identifier = (document.getElementById('progress-api-identifier')?.value || '').trim();
+            const secret = (document.getElementById('progress-api-secret')?.value || '').trim();
+            const extra = (document.getElementById('progress-api-extra')?.value || '').trim();
+            const statusEl = document.getElementById('progress-api-status');
+            const btn = document.getElementById('progress-api-sync-btn');
+
+            if (!identifier) {
+                triggerToast('Informe o identificador do jogador (UID, usuário ou ID).');
+                return;
+            }
+
+            saveProviderConfig(provider, { identifier, secret, extra });
+
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = '...';
+            }
+            if (statusEl) statusEl.textContent = 'Consultando API de progresso...';
+
+            try {
+                let msg = '';
+
+                if (provider === 'enka') {
+                    const res = await fetch(`https://enka.network/api/uid/${encodeURIComponent(identifier)}`);
+                    if (!res.ok) throw new Error(`Enka.Network respondeu HTTP ${res.status}`);
+                    const data = await res.json();
+                    const pInfo = data?.playerInfo || {};
+                    const level = Number(pInfo.level || 0);
+                    const charsCount = Array.isArray(pInfo.showAvatarInfoList) ? pInfo.showAvatarInfoList.length : 0;
+                    const achievements = Number(pInfo.finishAchievementNum || 0);
+                    const computedScore = achievements || (level * 100 + charsCount * 50);
+
+                    applyFetchedProgressToTargetGame({
+                        sessionsDelta: charsCount > 0 ? 1 : 0,
+                        setScore: computedScore,
+                        label: pInfo.nickname || `UID ${identifier}`
+                    });
+                    msg = `Enka.Network: AR/Nível ${level} · ${achievements} conquistas · ${charsCount} personagens na vitrine.`;
+                } else if (provider === 'opendota') {
+                    const res = await fetch(`https://api.opendota.com/api/players/${encodeURIComponent(identifier)}`);
+                    if (!res.ok) throw new Error(`OpenDota respondeu HTTP ${res.status}`);
+                    const profileData = await res.json();
+
+                    const wlRes = await fetch(`https://api.opendota.com/api/players/${encodeURIComponent(identifier)}/wl`);
+                    const wlData = wlRes.ok ? await wlRes.json() : {};
+                    const wins = Number(wlData.win || 0);
+                    const losses = Number(wlData.lose || 0);
+                    const totalMatches = wins + losses;
+                    const estHours = Number((totalMatches * 0.65).toFixed(1));
+                    const mmrScore = Number(profileData?.mmr_estimate?.estimate || wins * 25);
+
+                    applyFetchedProgressToTargetGame({
+                        hoursDelta: estHours > 0 ? 0.7 : 0,
+                        sessionsDelta: totalMatches > 0 ? 1 : 0,
+                        setScore: mmrScore,
+                        label: profileData?.profile?.personaname || `Dota2 ${identifier}`
+                    });
+                    msg = `OpenDota: ${totalMatches} partidas (${wins}V / ${losses}D) · XP/MMR est.: ${mmrScore}.`;
+                } else if (provider === 'retroachievements') {
+                    if (!secret) throw new Error('Informe sua Web API Key do RetroAchievements.');
+                    const url = `https://retroachievements.org/API/API_GetUserSummary.php?z=${encodeURIComponent(identifier)}&y=${encodeURIComponent(secret)}&u=${encodeURIComponent(identifier)}&g=1&a=1`;
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error(`RetroAchievements HTTP ${res.status}`);
+                    const data = await res.json();
+                    const totalPoints = Number(data?.TotalPoints || data?.points || 0);
+                    const softcorePoints = Number(data?.TotalSoftcorePoints || 0);
+                    const xpTotal = totalPoints + softcorePoints;
+
+                    applyFetchedProgressToTargetGame({
+                        sessionsDelta: 1,
+                        setScore: xpTotal,
+                        label: data?.User || identifier
+                    });
+                    msg = `RetroAchievements: ${totalPoints} pontos hardcore · ${softcorePoints} softcore.`;
+                } else if (provider === 'steam') {
+                    if (!secret) throw new Error('Informe a Steam Web API Key.');
+                    const url = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${encodeURIComponent(secret)}&steamid=${encodeURIComponent(identifier)}&include_appinfo=1&include_played_free_games=1`;
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error(`Steam API HTTP ${res.status}`);
+                    const data = await res.json();
+                    const games = Array.isArray(data?.response?.games) ? data.response.games : [];
+                    const matched = extra ? games.find(g => String(g.appid) === String(extra)) : games[0];
+                    const playtimeMinutes = matched ? Number(matched.playtime_forever || 0) : games.reduce((a, b) => a + (Number(b.playtime_forever) || 0), 0);
+                    const hoursVal = Number((playtimeMinutes / 60).toFixed(1));
+
+                    applyFetchedProgressToTargetGame({
+                        hoursDelta: hoursVal > 0 ? 0.5 : 0,
+                        sessionsDelta: games.length > 0 ? 1 : 0,
+                        scoreDelta: Math.round(hoursVal * 10),
+                        label: matched?.name || `Steam ${identifier}`
+                    });
+                    msg = `Steam Web API: ${hoursVal}h registradas (${matched?.name || `${games.length} jogos`}).`;
+                }
+
+                saveProviderConfig(provider, { identifier, secret, extra, lastStatus: msg });
+                if (statusEl) {
+                    statusEl.textContent = msg;
+                    statusEl.className = 'text-[10px] text-emerald-600 font-semibold';
+                }
+                triggerToast('Progresso sincronizado com sucesso!');
+            } catch (err) {
+                const errMsg = `Não foi possível consultar direto no navegador (${err?.message || 'CORS/rede'}). Para Steam/PSN/Xbox/Mobile fechados, use proxy/backend ou leitura de print.`;
+                saveProviderConfig(provider, { identifier, secret, extra, lastStatus: errMsg });
+                if (statusEl) {
+                    statusEl.textContent = errMsg;
+                    statusEl.className = 'text-[10px] text-amber-600 font-semibold';
+                }
+                triggerToast(err?.message || 'Falha ao consultar API.');
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = 'Sincronizar';
+                }
+            }
+        }
+
         function renderStatsModalContent() {
             renderStatsGameTikTokTabs();
 
@@ -865,6 +1179,8 @@
                     </div>
                 `;
             }
+
+            renderProgressApiConnector();
 
             if (chartHost) {
                 chartHost.innerHTML = `
