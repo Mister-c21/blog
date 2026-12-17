@@ -51,6 +51,12 @@
                     </a>
                     <h1 class="text-xl lg:text-2xl font-bold tracking-wide">Recompensas</h1>
                 </div>
+
+                <!-- Contador de pontos -->
+                <div id="points-counter" class="inline-flex items-center gap-1.5 bg-violet-50 border border-violet-200/80 text-secondary font-mono font-bold text-xs lg:text-sm px-3 py-1.5 rounded-full shadow-2xs">
+                    <i class="fa-solid fa-coins text-amber-500"></i>
+                    <span id="points-counter-value">0 pts</span>
+                </div>
             </div>
 
             <!-- Grade responsiva: 1 coluna no Mobile / 2 colunas no Desktop preenchendo toda a tela -->
@@ -87,6 +93,15 @@
                             <button id="claim-freq-btn" onclick="claimFrequencyReward()" class="w-full bg-slate-100 text-slate-400 font-semibold py-3 lg:py-3.5 rounded-xl cursor-not-allowed transition">
                                 Pegar recompensa
                             </button>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2.5">
+                                <button id="recover-missed-btn" onclick="recoverMissedFrequencyReward()" class="w-full bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition">
+                                    Resgatar perdida (30 pts)
+                                </button>
+                                <button id="reclaim-current-btn" onclick="reclaimCurrentFrequencyReward()" class="w-full bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition">
+                                    Resgatar atual de novo (100 pts)
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -123,6 +138,8 @@
         const DAY_POINT_REWARDS = [20, 30, 40, 50, 60, 70, 80];
         const ACCOUNT_CREATION_POINTS = 400;
         const TEN_LEVEL_BONUS_POINTS = 100;
+        const RECOVER_MISSED_COST = 30;
+        const RECLAIM_CURRENT_COST = 100;
         const LIVE_POLL_MS = 20000;
 
         const DEFAULT_MISSIONS = [
@@ -179,13 +196,30 @@
             } catch {}
         }
 
+        function updatePointsCounterUI() {
+            const el = document.getElementById('points-counter-value');
+            if (!el) return;
+            const pts = Math.max(0, Math.floor(toNum(state.points, 0)));
+            el.textContent = pts.toLocaleString('pt-BR') + ' pts';
+        }
+
         function awardPoints(amount) {
             const add = Math.max(0, Math.floor(toNum(amount, 0)));
             if (add <= 0) return 0;
             const current = toNum(state.points, getStoredPointsBalance() ?? 0);
             const next = current + add;
             setStoredPointsBalance(next);
+            updatePointsCounterUI();
             return add;
+        }
+
+        function spendPoints(cost) {
+            const needed = Math.max(0, Math.floor(toNum(cost, 0)));
+            const current = Math.max(0, Math.floor(toNum(state.points, getStoredPointsBalance() ?? 0)));
+            if (current < needed) return false;
+            setStoredPointsBalance(current - needed);
+            updatePointsCounterUI();
+            return true;
         }
 
         function checkTenLevelBonus() {
@@ -417,6 +451,7 @@
                 if (!raw) {
                     const storedBal = getStoredPointsBalance();
                     if (storedBal !== null) state.points = storedBal;
+                    updatePointsCounterUI();
                     return;
                 }
                 const parsed = JSON.parse(raw);
@@ -428,6 +463,7 @@
                 } else {
                     setStoredPointsBalance(state.points);
                 }
+                updatePointsCounterUI();
                 if (!Array.isArray(state.missions) || state.missions.length !== DEFAULT_MISSIONS.length) {
                     state.missions = JSON.parse(JSON.stringify(DEFAULT_MISSIONS));
                 } else {
@@ -442,12 +478,14 @@
             } catch (e) {
                 console.error(e);
                 sanitizeXpState();
+                updatePointsCounterUI();
             }
         }
 
         function saveStateLocal() {
             sanitizeXpState();
             setStoredPointsBalance(state.points);
+            updatePointsCounterUI();
             state.updatedAt = Date.now();
             localStorage.setItem(storageKey(), JSON.stringify(state));
         }
@@ -555,6 +593,7 @@
             if (levelEl) levelEl.textContent = 'Nível ' + level;
             if (labelEl) labelEl.textContent = xp + ' / ' + XP_PER_LEVEL + ' XP para o Nível ' + (level + 1);
             if (bar) bar.style.width = Math.min(100, (xp / XP_PER_LEVEL) * 100) + '%';
+            updatePointsCounterUI();
         }
 
         function ensureFrequencyCycle() {
@@ -592,12 +631,36 @@
             return true;
         }
 
+        function getFirstMissedDayKey() {
+            for (let i = 1; i <= 7; i++) {
+                const k = String(i);
+                if (state.missedDays && state.missedDays[k] && !(state.claimedDays && state.claimedDays[k])) {
+                    return k;
+                }
+            }
+            return null;
+        }
+
+        function canRecoverMissedReward() {
+            const missedKey = getFirstMissedDayKey();
+            if (!missedKey) return false;
+            return toNum(state.points, 0) >= RECOVER_MISSED_COST;
+        }
+
+        function canReclaimCurrentReward() {
+            const dayKey = String(currentCycleDay());
+            if (!state.claimedDays || !state.claimedDays[dayKey]) return false;
+            return toNum(state.points, 0) >= RECLAIM_CURRENT_COST;
+        }
+
         const WEEKDAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
         function renderFrequency() {
             ensureFrequencyCycle();
             const container = document.getElementById('frequency-days');
             const btn = document.getElementById('claim-freq-btn');
+            const recoverBtn = document.getElementById('recover-missed-btn');
+            const reclaimBtn = document.getElementById('reclaim-current-btn');
             if (!container) return;
 
             const currentDay = currentCycleDay();
@@ -668,6 +731,38 @@
                 }
             }
 
+            if (recoverBtn) {
+                const missedKey = getFirstMissedDayKey();
+                if (canRecoverMissedReward() && missedKey) {
+                    const missedLabel = WEEKDAY_LABELS[Number(missedKey) - 1] || '';
+                    recoverBtn.disabled = false;
+                    recoverBtn.className = 'w-full bg-violet-50 border border-secondary text-secondary font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm hover:bg-violet-100 transition cursor-pointer';
+                    recoverBtn.textContent = `Resgatar ${missedLabel} perdida (${RECOVER_MISSED_COST} pts)`;
+                } else {
+                    recoverBtn.disabled = true;
+                    recoverBtn.className = 'w-full bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition';
+                    recoverBtn.textContent = missedKey
+                        ? `Resgatar perdida (${RECOVER_MISSED_COST} pts)`
+                        : 'Sem recompensa perdida';
+                }
+            }
+
+            if (reclaimBtn) {
+                const dayKey = String(currentCycleDay());
+                const alreadyClaimedToday = !!(state.claimedDays && state.claimedDays[dayKey]);
+                if (canReclaimCurrentReward()) {
+                    reclaimBtn.disabled = false;
+                    reclaimBtn.className = 'w-full bg-secondary/10 border border-secondary/40 text-secondary font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm hover:bg-secondary/20 transition cursor-pointer';
+                    reclaimBtn.textContent = `Resgatar atual de novo (${RECLAIM_CURRENT_COST} pts)`;
+                } else {
+                    reclaimBtn.disabled = true;
+                    reclaimBtn.className = 'w-full bg-slate-100 text-slate-400 font-semibold py-2.5 px-3 rounded-xl text-xs lg:text-sm cursor-not-allowed transition';
+                    reclaimBtn.textContent = alreadyClaimedToday
+                        ? `Resgatar atual de novo (${RECLAIM_CURRENT_COST} pts)`
+                        : 'Resgate hoje primeiro';
+                }
+            }
+
             const hint = document.getElementById('freq-cycle-hint');
             if (hint && state.cycleStartDate) {
                 const end = addDays(state.cycleStartDate, 6);
@@ -690,6 +785,46 @@
             const totalPts = dailyPointsGain + bonusPoints;
             const ptsMsg = totalPts > 0 ? ' e +' + totalPts + ' pontos' : '';
             alert('+' + xpGain + ' XP' + ptsMsg + ' resgatados (' + WEEKDAY_LABELS[day - 1] + ')!');
+        };
+
+        window.recoverMissedFrequencyReward = async function () {
+            ensureFrequencyCycle();
+            const missedKey = getFirstMissedDayKey();
+            if (!missedKey) return;
+            if (!spendPoints(RECOVER_MISSED_COST)) {
+                alert('Pontos insuficientes! São necessários ' + RECOVER_MISSED_COST + ' pontos.');
+                return;
+            }
+            delete state.missedDays[missedKey];
+            state.claimedDays[missedKey] = todayStr();
+            const dayIdx = Number(missedKey) - 1;
+            const xpGain = toNum(DAY_REWARDS[dayIdx], 0);
+            const bonusPoints = applyXp(xpGain);
+            updateXpUI();
+            renderFrequency();
+            await persistAndSync();
+            const extraMsg = bonusPoints > 0 ? ' e +' + bonusPoints + ' pontos (bônus de nível)!' : '';
+            alert('Recompensa de ' + WEEKDAY_LABELS[dayIdx] + ' resgatada por ' + RECOVER_MISSED_COST + ' pontos! +' + xpGain + ' XP' + extraMsg);
+        };
+
+        window.reclaimCurrentFrequencyReward = async function () {
+            ensureFrequencyCycle();
+            const day = currentCycleDay();
+            const dayKey = String(day);
+            if (!state.claimedDays || !state.claimedDays[dayKey]) return;
+            if (!spendPoints(RECLAIM_CURRENT_COST)) {
+                alert('Pontos insuficientes! São necessários ' + RECLAIM_CURRENT_COST + ' pontos.');
+                return;
+            }
+            const xpGain = toNum(DAY_REWARDS[day - 1], 0);
+            const dailyPointsGain = awardPoints(DAY_POINT_REWARDS[day - 1] || 0);
+            const bonusPoints = applyXp(xpGain);
+            updateXpUI();
+            renderFrequency();
+            await persistAndSync();
+            const totalPts = dailyPointsGain + bonusPoints;
+            const ptsMsg = totalPts > 0 ? ' e +' + totalPts + ' pontos' : '';
+            alert('Recompensa de ' + WEEKDAY_LABELS[day - 1] + ' resgatada novamente por ' + RECLAIM_CURRENT_COST + ' pontos! +' + xpGain + ' XP' + ptsMsg + '!');
         };
 
         function ensureMissionsDay() {
