@@ -183,7 +183,8 @@
 
         @media (min-width: 768px) {
             #scan-fab,
-            #contact-fab { display: none !important; }
+            #contact-fab,
+            #scan-action-menu { display: none !important; }
         }
 
         @media (prefers-reduced-motion: reduce) {
@@ -193,13 +194,17 @@
             }
         }
 
-        #qr-reader video {
+        #qr-reader video,
+        #pay-qr-reader video {
             border-radius: 1rem;
             object-fit: cover;
         }
         #qr-reader__dashboard_section,
         #qr-reader__dashboard_section_swaplink,
-        #qr-reader__header_message {
+        #qr-reader__header_message,
+        #pay-qr-reader__dashboard_section,
+        #pay-qr-reader__dashboard_section_swaplink,
+        #pay-qr-reader__header_message {
             display: none !important;
         }
     </style>
@@ -326,12 +331,34 @@
         <i class="fa-solid fa-address-card text-lg"></i>
     </button>
 
-    <!-- FAB SCAN: única entrada do scanner (mobile, apenas com o menu fechado) -->
-    <button id="scan-fab" type="button" onclick="openCardScanner()" class="md:hidden fixed bottom-6 right-5 z-[55] w-14 h-14 rounded-2xl bg-gradient-to-br from-blueviolet to-fuchsia-500 text-white shadow-lg shadow-blueviolet/30 flex items-center justify-center active:scale-95 transition-all" title="Escanear card">
-        <i class="fa-solid fa-camera text-lg"></i>
+    <!-- MENU FLUTUANTE DE 3 OPÇÕES DO SCANNER (PAGAR, RECEBER, CONTATO) -->
+    <div id="scan-action-menu" class="md:hidden fixed bottom-24 right-5 z-[56] hidden flex-col items-end gap-2">
+        <button type="button" onclick="openPayModal()" class="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-white/95 backdrop-blur-xl border border-white shadow-xl text-slate-800 text-xs font-bold active:scale-95 transition-all cursor-pointer">
+            <span class="w-7 h-7 rounded-xl bg-blueviolet/10 text-blueviolet flex items-center justify-center">
+                <i class="fa-solid fa-paper-plane text-[11px]"></i>
+            </span>
+            <span>Pagar</span>
+        </button>
+        <button type="button" onclick="openReceiveModal()" class="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-white/95 backdrop-blur-xl border border-white shadow-xl text-slate-800 text-xs font-bold active:scale-95 transition-all cursor-pointer">
+            <span class="w-7 h-7 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+                <i class="fa-solid fa-qrcode text-[11px]"></i>
+            </span>
+            <span>Receber</span>
+        </button>
+        <button type="button" onclick="openContactScanOption()" class="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-white/95 backdrop-blur-xl border border-white shadow-xl text-slate-800 text-xs font-bold active:scale-95 transition-all cursor-pointer">
+            <span class="w-7 h-7 rounded-xl bg-fuchsia-500/10 text-fuchsia-600 flex items-center justify-center">
+                <i class="fa-solid fa-address-book text-[11px]"></i>
+            </span>
+            <span>Contato</span>
+        </button>
+    </div>
+
+    <!-- FAB SCAN: abre o menu flutuante de 3 opções -->
+    <button id="scan-fab" type="button" onclick="toggleScanActionMenu(event)" class="md:hidden fixed bottom-6 right-5 z-[55] w-14 h-14 rounded-2xl bg-gradient-to-br from-blueviolet to-fuchsia-500 text-white shadow-lg shadow-blueviolet/30 flex items-center justify-center active:scale-95 transition-all" title="Ações de QR e Contato">
+        <i id="scan-fab-icon" class="fa-solid fa-camera text-lg"></i>
     </button>
 
-    <!-- MODAL SCANNER -->
+    <!-- MODAL SCANNER (CONTATO - MANTIDO COMO ATUAL) -->
     <div id="scanner-modal" class="fixed inset-0 z-[70] bg-slate-900/50 backdrop-blur-sm hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
         <div class="bg-white/95 backdrop-blur-xl border border-white rounded-t-3xl sm:rounded-3xl p-5 w-full max-w-md shadow-2xl flex flex-col space-y-3 max-h-[92vh] overflow-y-auto">
             <div class="flex items-center justify-between pb-2 border-b border-slate-200/70">
@@ -351,6 +378,145 @@
             <div id="qr-reader" class="w-full overflow-hidden rounded-2xl bg-slate-100 min-h-[240px]"></div>
             <p id="scanner-status" class="text-[11px] text-slate-500 text-center">Aguardando câmera…</p>
             <button type="button" onclick="closeCardScanner()" class="w-full py-2.5 bg-slate-100 text-slate-700 text-xs font-bold rounded-2xl cursor-pointer">Cancelar</button>
+        </div>
+    </div>
+
+    <!-- MODAL RECEBER (GERAR QR CODE APÓS SELECIONAR VALOR + HISTÓRICO) -->
+    <div id="receive-modal" class="fixed inset-0 z-[72] bg-slate-900/50 backdrop-blur-sm hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white/95 backdrop-blur-xl border border-white rounded-t-3xl sm:rounded-3xl p-5 w-full max-w-md shadow-2xl flex flex-col space-y-4 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between pb-2.5 border-b border-slate-200/70">
+                <div class="flex items-center space-x-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center text-xs">
+                        <i class="fa-solid fa-qrcode"></i>
+                    </div>
+                    <div>
+                        <span class="font-bold text-sm text-slate-900 block">Receber LorePoints</span>
+                        <span class="text-[10px] text-slate-400">Selecione o valor e gere o QR Code</span>
+                    </div>
+                </div>
+                <button type="button" onclick="closeReceiveModal()" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-xs cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="flex items-center justify-between px-3 py-2 rounded-2xl bg-slate-50 border border-slate-100 text-xs">
+                <span class="text-slate-500 font-semibold">Seu saldo atual</span>
+                <span id="receive-my-balance" class="font-mono font-extrabold text-blueviolet">0 LP</span>
+            </div>
+
+            <div class="space-y-2">
+                <label class="text-[11px] font-bold text-slate-700 block">Valor em pontos (LP)</label>
+                <div class="grid grid-cols-4 gap-1.5">
+                    <button type="button" onclick="setReceivePreset(10)" class="py-2 rounded-xl bg-slate-100 hover:bg-blueviolet/10 hover:text-blueviolet text-xs font-mono font-bold text-slate-700 cursor-pointer">10 LP</button>
+                    <button type="button" onclick="setReceivePreset(50)" class="py-2 rounded-xl bg-slate-100 hover:bg-blueviolet/10 hover:text-blueviolet text-xs font-mono font-bold text-slate-700 cursor-pointer">50 LP</button>
+                    <button type="button" onclick="setReceivePreset(100)" class="py-2 rounded-xl bg-slate-100 hover:bg-blueviolet/10 hover:text-blueviolet text-xs font-mono font-bold text-slate-700 cursor-pointer">100 LP</button>
+                    <button type="button" onclick="setReceivePreset(250)" class="py-2 rounded-xl bg-slate-100 hover:bg-blueviolet/10 hover:text-blueviolet text-xs font-mono font-bold text-slate-700 cursor-pointer">250 LP</button>
+                </div>
+                <div class="flex gap-2 pt-1">
+                    <input id="receive-amount-input" type="number" min="1" step="1" placeholder="Ex: 50" class="flex-1 px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-white text-sm font-mono font-bold text-slate-900 focus:outline-none focus:border-blueviolet"/>
+                    <button type="button" onclick="generateReceiveQrCode()" class="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-blueviolet to-blueviolet-deep text-white text-xs font-bold shadow-md shadow-blueviolet/20 active:scale-95 transition-all cursor-pointer shrink-0">
+                        Gerar QR
+                    </button>
+                </div>
+            </div>
+
+            <div id="receive-qr-box" class="hidden flex-col items-center justify-center p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                <div id="receive-qr-summary" class="text-xs font-extrabold text-slate-900 font-mono">0 LP</div>
+                <canvas id="receive-qr-canvas" class="rounded-xl bg-white p-2 shadow-xs"></canvas>
+                <div id="receive-qr-payload-preview" class="text-[10px] font-mono text-slate-400 break-all text-center max-h-14 overflow-y-auto w-full"></div>
+            </div>
+
+            <!-- HISTÓRICO CORPORATIVO DE TODO O PERÍODO -->
+            <div class="pt-2 border-t border-slate-200/70 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider">Extrato de todo o período</span>
+                    <span class="text-[10px] font-semibold text-slate-400">Pagamentos & Recebidos</span>
+                </div>
+                <div id="receive-history-list" class="space-y-1.5 max-h-44 overflow-y-auto pr-0.5"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL PAGAR (SCANNER QR DE COBRANÇA + DETALHES DO RECEBEDOR + SALDO + HISTÓRICO) -->
+    <div id="pay-modal" class="fixed inset-0 z-[73] bg-slate-900/50 backdrop-blur-sm hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white/95 backdrop-blur-xl border border-white rounded-t-3xl sm:rounded-3xl p-5 w-full max-w-md shadow-2xl flex flex-col space-y-4 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between pb-2.5 border-b border-slate-200/70">
+                <div class="flex items-center space-x-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-blueviolet/10 text-blueviolet flex items-center justify-center text-xs">
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </div>
+                    <div>
+                        <span class="font-bold text-sm text-slate-900 block">Pagar com QR Code</span>
+                        <span class="text-[10px] text-slate-400">Escaneie o QR de cobrança de outro usuário</span>
+                    </div>
+                </div>
+                <button type="button" onclick="closePayModal()" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-xs cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="flex items-center justify-between px-3 py-2 rounded-2xl bg-slate-50 border border-slate-100 text-xs">
+                <span class="text-slate-500 font-semibold">Seu saldo atual</span>
+                <span id="pay-my-balance" class="font-mono font-extrabold text-blueviolet">0 LP</span>
+            </div>
+
+            <div id="pay-scanner-section" class="space-y-2">
+                <div id="pay-qr-reader" class="w-full overflow-hidden rounded-2xl bg-slate-100 min-h-[210px]"></div>
+                <p id="pay-scanner-status" class="text-[11px] text-slate-500 text-center">Aponte a câmera para o QR de pagamento…</p>
+            </div>
+
+            <!-- DETALHES DO USUÁRIO QUE GEROU O QR + VALOR + SALDO DO PAGADOR -->
+            <div id="pay-invoice-card" class="hidden p-4 rounded-2xl bg-slate-50/95 border border-slate-200/80 space-y-3">
+                <div class="flex items-center gap-3 pb-2.5 border-b border-slate-200/70">
+                    <div class="w-12 h-12 rounded-2xl bg-white border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
+                        <img id="pay-payee-avatar" src="" alt="" class="w-full h-full object-cover hidden"/>
+                        <i id="pay-payee-avatar-fallback" class="fa-solid fa-user text-slate-400 text-sm"></i>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <div id="pay-payee-name" class="text-sm font-extrabold text-slate-900 uppercase truncate">—</div>
+                        <div id="pay-payee-username" class="text-xs font-semibold text-blueviolet truncate">@usuario</div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                    <div class="p-2.5 rounded-xl bg-white border border-slate-100">
+                        <span class="text-[10px] text-slate-400 font-semibold block">Nível do recebedor</span>
+                        <span id="pay-payee-level" class="font-mono font-extrabold text-slate-800">—</span>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-white border border-slate-100">
+                        <span class="text-[10px] text-slate-400 font-semibold block">Pontos do recebedor</span>
+                        <span id="pay-payee-points" class="font-mono font-extrabold text-slate-800">— LP</span>
+                    </div>
+                </div>
+
+                <div class="p-3 rounded-xl bg-blueviolet/5 border border-blueviolet/20 flex items-center justify-between">
+                    <span class="text-xs font-bold text-slate-700">Valor vinculado ao QR</span>
+                    <span id="pay-invoice-amount" class="text-base font-mono font-black text-blueviolet">0 LP</span>
+                </div>
+
+                <div class="flex items-center justify-between text-xs px-1">
+                    <span class="text-slate-500 font-semibold">Seu saldo disponível</span>
+                    <span id="pay-payer-balance-detail" class="font-mono font-extrabold text-slate-900">0 LP</span>
+                </div>
+
+                <div class="flex gap-2 pt-1">
+                    <button type="button" id="confirm-payment-btn" onclick="executeQrPayment()" class="flex-1 py-3 rounded-2xl bg-gradient-to-r from-blueviolet to-blueviolet-deep text-white text-xs font-extrabold shadow-md shadow-blueviolet/25 active:scale-[0.98] transition-all cursor-pointer">
+                        <i class="fa-solid fa-check-circle mr-1.5"></i>Efetuar pagamento
+                    </button>
+                    <button type="button" onclick="resetPayInvoice()" class="px-3.5 py-3 rounded-2xl bg-white border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer">
+                        Ler outro
+                    </button>
+                </div>
+            </div>
+
+            <!-- HISTÓRICO CORPORATIVO DE TODO O PERÍODO -->
+            <div class="pt-2 border-t border-slate-200/70 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider">Extrato de todo o período</span>
+                    <span class="text-[10px] font-semibold text-slate-400">Pagamentos & Recebidos</span>
+                </div>
+                <div id="pay-history-list" class="space-y-1.5 max-h-44 overflow-y-auto pr-0.5"></div>
+            </div>
         </div>
     </div>
 
@@ -409,6 +575,7 @@
         const REWARDS_KIND = 30078;
         const REWARDS_D_TAG = 'violet-rewards-v1';
         const WALLET_D_TAG = 'lorepoints_wallet_v1';
+        const TX_D_TAG = 'lorepoints_tx_v1';
         const ACTIVE_BRANCH_KEY = 'nostr_active_branch_id';
         const PRIVACY_KEY = 'nostr_privacy_prefs';
         const SCANNED_CONTACTS_KEY = 'lorespace_scanned_contacts';
@@ -431,16 +598,50 @@
             level: null,
             xp: null,
             rank: null,
-            pointsBalance: null
+            pointsBalance: null,
+            transactions: []
         };
 
         let html5QrCode = null;
+        let payHtml5QrCode = null;
         let scannerBusy = false;
+        let payScannerBusy = false;
         let scannedProfile = null;
+        let pendingPayInvoice = null;
+        let scanMenuOpen = false;
 
         function toNum(v, fallback) {
             const n = Number(v);
             return Number.isFinite(n) ? n : fallback;
+        }
+
+        function getTxStorageKey(pubkeyHex) {
+            return `lorepoints_tx_history_${String(pubkeyHex || 'anon').toLowerCase()}`;
+        }
+
+        function loadLocalTransactions(pubkeyHex) {
+            if (!pubkeyHex) return [];
+            try {
+                const raw = localStorage.getItem(getTxStorageKey(pubkeyHex));
+                const list = raw ? JSON.parse(raw) : [];
+                return Array.isArray(list) ? list : [];
+            } catch {
+                return [];
+            }
+        }
+
+        function saveLocalTransactions(pubkeyHex, list) {
+            if (!pubkeyHex) return;
+            try {
+                localStorage.setItem(getTxStorageKey(pubkeyHex), JSON.stringify((list || []).slice(0, 100)));
+            } catch {}
+        }
+
+        function setLocalPointsBalance(pubkeyHex, amount) {
+            if (!pubkeyHex || !Number.isFinite(Number(amount)) || Number(amount) < 0) return;
+            try {
+                localStorage.setItem(`lorepoints_credits_balance_${String(pubkeyHex).toLowerCase()}`, String(Number(amount)));
+            } catch {}
         }
 
         function getLocalPointsBalance(pubkeyHex) {
@@ -463,13 +664,107 @@
         }
 
         function renderPointsUI() {
+            const txt = formatPointsBalanceText();
             const el = document.getElementById('card-points-value');
-            if (el) {
-                el.textContent = formatPointsBalanceText();
-            }
+            if (el) el.textContent = txt;
             const infoValEl = document.getElementById('info-points-balance');
-            if (infoValEl) {
-                infoValEl.textContent = formatPointsBalanceText();
+            if (infoValEl) infoValEl.textContent = txt;
+            const recBal = document.getElementById('receive-my-balance');
+            if (recBal) recBal.textContent = txt;
+            const payBal = document.getElementById('pay-my-balance');
+            if (payBal) payBal.textContent = txt;
+            const payDetailBal = document.getElementById('pay-payer-balance-detail');
+            if (payDetailBal) payDetailBal.textContent = txt;
+        }
+
+        function renderHistoryLists() {
+            const list = Array.isArray(state.transactions) ? state.transactions : [];
+            const html = !list.length
+                ? `<div class="p-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-400 text-center">Nenhuma movimentação registrada no período.</div>`
+                : list.map(tx => {
+                    const isSent = tx.direction === 'sent';
+                    const badgeColor = isSent ? 'text-rose-600 bg-rose-500/10' : 'text-emerald-600 bg-emerald-500/10';
+                    const sign = isSent ? '-' : '+';
+                    const counterpart = isSent
+                        ? `Para: ${tx.counterpartyName || tx.counterpartyUsername || 'Usuário Nostr'}`
+                        : `De: ${tx.counterpartyName || tx.counterpartyUsername || 'Usuário Nostr'}`;
+                    return `<div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/90 border border-slate-100 text-xs">
+                        <div class="min-w-0">
+                            <div class="font-bold text-slate-800 truncate">${escapeHtml(isSent ? 'Pagamento enviado' : 'Pagamento recebido')}</div>
+                            <div class="text-[10px] text-slate-500 truncate">${escapeHtml(counterparty)} • ${escapeHtml(tx.dateLabel || '')}</div>
+                        </div>
+                        <span class="font-mono font-extrabold text-[11px] px-2.5 py-1 rounded-full shrink-0 ${badgeColor}">${sign}${Number(tx.amount).toLocaleString('pt-BR')} LP</span>
+                    </div>`;
+                }).join('');
+
+            const recListEl = document.getElementById('receive-history-list');
+            if (recListEl) recListEl.innerHTML = html;
+            const payListEl = document.getElementById('pay-history-list');
+            if (payListEl) payListEl.innerHTML = html;
+        }
+
+        async function publishWalletStateToNostr(balance, transactions) {
+            if (!state.sessionActive || !state.pubkeyHex) return;
+            const canSign = Boolean(state.privateKey || (state.authMethod === 'nip07' && window.nostr?.signEvent));
+            if (!canSign) return;
+            try {
+                const walletEv = await signNostrEvent({
+                    kind: REWARDS_KIND,
+                    pubkey: state.pubkeyHex,
+                    created_at: Math.floor(Date.now() / 1000),
+                    tags: [['d', WALLET_D_TAG]],
+                    content: JSON.stringify({
+                        balance: Number(balance) || 0,
+                        updatedAt: Math.floor(Date.now() / 1000)
+                    })
+                });
+                await Promise.any(pool.publish(RELAYS, walletEv));
+
+                const txEv = await signNostrEvent({
+                    kind: REWARDS_KIND,
+                    pubkey: state.pubkeyHex,
+                    created_at: Math.floor(Date.now() / 1000),
+                    tags: [['d', TX_D_TAG]],
+                    content: JSON.stringify({
+                        transactions: (transactions || []).slice(0, 100),
+                        updatedAt: Math.floor(Date.now() / 1000)
+                    })
+                });
+                await Promise.any(pool.publish(RELAYS, txEv));
+            } catch (e) {
+                console.warn('Falha ao publicar carteira/extrato no Nostr:', e);
+            }
+        }
+
+        async function publishPaymentNotificationToNostr(payeePubkeyHex, amount, txId) {
+            if (!state.sessionActive || !state.pubkeyHex || !payeePubkeyHex) return;
+            const canSign = Boolean(state.privateKey || (state.authMethod === 'nip07' && window.nostr?.signEvent));
+            if (!canSign) return;
+            try {
+                const payerName = state.person?.fullname || state.meta?.display_name || state.meta?.name || 'Usuário Nostr';
+                const notifEv = await signNostrEvent({
+                    kind: 1,
+                    pubkey: state.pubkeyHex,
+                    created_at: Math.floor(Date.now() / 1000),
+                    tags: [
+                        ['p', payeePubkeyHex],
+                        ['t', 'lorepoints_payment'],
+                        ['amount', String(amount)],
+                        ['tx', String(txId)]
+                    ],
+                    content: JSON.stringify({
+                        type: 'lorepoints_payment_notification',
+                        txId,
+                        fromPubkey: state.pubkeyHex,
+                        fromName: payerName,
+                        toPubkey: payeePubkeyHex,
+                        amount: Number(amount),
+                        createdAt: Date.now()
+                    })
+                });
+                await Promise.any(pool.publish(RELAYS, notifEv));
+            } catch (e) {
+                console.warn('Falha ao publicar notificação de pagamento:', e);
             }
         }
 
@@ -503,6 +798,74 @@
                 console.warn('Erro ao buscar saldo de pontos na rede:', e);
             }
             return bestBal ?? 0;
+        }
+
+        async function syncTransactionsAndNotificationsForUser() {
+            if (!state.sessionActive || !state.pubkeyHex) return;
+            const localTxs = loadLocalTransactions(state.pubkeyHex);
+            const mergedMap = new Map();
+            localTxs.forEach(t => { if (t?.id) mergedMap.set(t.id, t); });
+
+            try {
+                const ownTxEvents = await pool.querySync(RELAYS, {
+                    kinds: [REWARDS_KIND],
+                    authors: [state.pubkeyHex],
+                    '#d': [TX_D_TAG],
+                    limit: 3
+                });
+                if (ownTxEvents?.length) {
+                    ownTxEvents.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+                    const parsed = JSON.parse(ownTxEvents[0].content || '{}');
+                    if (Array.isArray(parsed.transactions)) {
+                        parsed.transactions.forEach(t => { if (t?.id) mergedMap.set(t.id, t); });
+                    }
+                }
+            } catch {}
+
+            try {
+                const incomingNotifs = await pool.querySync(RELAYS, {
+                    kinds: [1],
+                    '#p': [state.pubkeyHex],
+                    '#t': ['lorepoints_payment'],
+                    limit: 30
+                });
+                if (incomingNotifs?.length) {
+                    for (const ev of incomingNotifs) {
+                        let payload = null;
+                        try { payload = JSON.parse(ev.content || '{}'); } catch {}
+                        if (!payload || payload.type !== 'lorepoints_payment_notification') continue;
+                        if (String(payload.toPubkey || '').toLowerCase() !== state.pubkeyHex) continue;
+                        const txId = String(payload.txId || ev.id);
+                        const amt = Number(payload.amount);
+                        if (!Number.isFinite(amt) || amt <= 0) continue;
+
+                        if (!mergedMap.has(txId)) {
+                            const dt = payload.createdAt ? new Date(Number(payload.createdAt)) : new Date((ev.created_at || 0) * 1000);
+                            mergedMap.set(txId, {
+                                id: txId,
+                                direction: 'received',
+                                amount: amt,
+                                counterpartyPubkey: String(payload.fromPubkey || ev.pubkey || '').toLowerCase(),
+                                counterpartyName: payload.fromName || 'Usuário Nostr',
+                                counterpartyUsername: '',
+                                dateLabel: dt.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+                                timestamp: Number(payload.createdAt) || ((ev.created_at || 0) * 1000)
+                            });
+                            const currentBal = Number(state.pointsBalance ?? 0);
+                            const nextBal = currentBal + amt;
+                            state.pointsBalance = nextBal;
+                            setLocalPointsBalance(state.pubkeyHex, nextBal);
+                            renderPointsUI();
+                            showToast(`Você recebeu +${amt.toLocaleString('pt-BR')} LP de ${payload.fromName || 'um usuário'}!`);
+                        }
+                    }
+                }
+            } catch {}
+
+            const sorted = Array.from(mergedMap.values()).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, 100);
+            state.transactions = sorted;
+            saveLocalTransactions(state.pubkeyHex, sorted);
+            renderHistoryLists();
         }
 
         function sortRanking(rows) {
@@ -602,7 +965,7 @@
             setTimeout(() => {
                 toast.classList.remove('opacity-100', 'translate-y-0');
                 toast.classList.add('opacity-0', 'translate-y-2');
-            }, 2200);
+            }, 2400);
         }
 
         function escapeHtml(t) {
@@ -961,6 +1324,7 @@
                 renderContactInfoList({});
                 renderRankUI();
                 renderPointsUI();
+                renderHistoryLists();
                 state.channels = [];
                 return;
             }
@@ -1024,9 +1388,324 @@
             renderContactInfoList(state.person);
             renderRankUI();
             renderPointsUI();
+            renderHistoryLists();
             state.channels = buildChannels(state.person, state.npub, username);
             renderBranchPills();
         }
+
+        /* ===== MENU FLUTUANTE DE 3 OPÇÕES DO FAB SCAN ===== */
+        function setScanActionMenuOpen(open) {
+            scanMenuOpen = Boolean(open);
+            const menu = document.getElementById('scan-action-menu');
+            const icon = document.getElementById('scan-fab-icon');
+            if (menu) {
+                menu.classList.toggle('hidden', !scanMenuOpen);
+                menu.classList.toggle('flex', scanMenuOpen);
+            }
+            if (icon) {
+                icon.className = scanMenuOpen ? 'fa-solid fa-xmark text-lg' : 'fa-solid fa-camera text-lg';
+            }
+        }
+
+        window.toggleScanActionMenu = function(e) {
+            if (e) e.stopPropagation();
+            if (!isMobileViewport()) {
+                showToast('Ações de QR disponíveis no mobile.');
+                return;
+            }
+            setScanActionMenuOpen(!scanMenuOpen);
+        };
+
+        document.addEventListener('click', (e) => {
+            if (!scanMenuOpen) return;
+            const menu = document.getElementById('scan-action-menu');
+            const fab = document.getElementById('scan-fab');
+            if (menu && !menu.contains(e.target) && fab && !fab.contains(e.target)) {
+                setScanActionMenuOpen(false);
+            }
+        });
+
+        window.openContactScanOption = function() {
+            setScanActionMenuOpen(false);
+            window.openCardScanner();
+        };
+
+        /* ===== MODAL RECEBER (GERAR QR CODE DE COBRANÇA) ===== */
+        window.openReceiveModal = function() {
+            setScanActionMenuOpen(false);
+            renderPointsUI();
+            renderHistoryLists();
+            document.getElementById('receive-modal').classList.remove('hidden');
+        };
+
+        window.closeReceiveModal = function() {
+            document.getElementById('receive-modal').classList.add('hidden');
+        };
+
+        window.setReceivePreset = function(val) {
+            const input = document.getElementById('receive-amount-input');
+            if (input) input.value = String(val);
+            window.generateReceiveQrCode();
+        };
+
+        window.generateReceiveQrCode = async function() {
+            if (!state.sessionActive || !state.pubkeyHex) {
+                showToast('Faça login Nostr para gerar QR de recebimento.');
+                return;
+            }
+            const input = document.getElementById('receive-amount-input');
+            const amount = Math.floor(Number(input?.value || 0));
+            if (!Number.isFinite(amount) || amount <= 0) {
+                showToast('Informe um valor válido em pontos (LP).');
+                return;
+            }
+
+            const payloadObj = {
+                app: 'lorespace_lorepoints_v1',
+                type: 'payment_request',
+                pubkey: state.pubkeyHex,
+                npub: state.npub,
+                amount,
+                nonce: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                createdAt: Date.now()
+            };
+            const payloadStr = JSON.stringify(payloadObj);
+
+            const box = document.getElementById('receive-qr-box');
+            const summary = document.getElementById('receive-qr-summary');
+            const preview = document.getElementById('receive-qr-payload-preview');
+            const canvas = document.getElementById('receive-qr-canvas');
+
+            if (summary) summary.textContent = `Cobrança: ${amount.toLocaleString('pt-BR')} LP`;
+            if (preview) preview.textContent = payloadStr;
+            if (box) {
+                box.classList.remove('hidden');
+                box.classList.add('flex');
+            }
+
+            if (canvas && typeof QRCode !== 'undefined') {
+                try {
+                    await QRCode.toCanvas(canvas, payloadStr, { width: 190, margin: 1 });
+                } catch (e) {
+                    console.warn('Erro ao renderizar QR:', e);
+                }
+            }
+        };
+
+        /* ===== MODAL PAGAR (LER QR + EXIBIR RECEBEDOR + SALDO + EFETUAR PAGAMENTO) ===== */
+        function parsePaymentRequestPayload(raw) {
+            const text = String(raw || '').trim();
+            if (!text) return null;
+            try {
+                const obj = JSON.parse(text);
+                if (obj && obj.type === 'payment_request' && obj.pubkey) {
+                    const pk = normalizePubkey(obj.pubkey);
+                    const amt = Math.floor(Number(obj.amount));
+                    if (pk && Number.isFinite(amt) && amt > 0) {
+                        return {
+                            pubkeyHex: pk,
+                            npub: obj.npub || '',
+                            amount: amt,
+                            nonce: obj.nonce || String(Date.now())
+                        };
+                    }
+                }
+            } catch {}
+            return null;
+        }
+
+        function resetPayInvoice() {
+            pendingPayInvoice = null;
+            document.getElementById('pay-invoice-card').classList.add('hidden');
+            document.getElementById('pay-scanner-section').classList.remove('hidden');
+            startPayScanner();
+        }
+        window.resetPayInvoice = resetPayInvoice;
+
+        async function stopPayScanner() {
+            if (payHtml5QrCode) {
+                try { await payHtml5QrCode.stop(); } catch {}
+                try { await payHtml5QrCode.clear(); } catch {}
+                payHtml5QrCode = null;
+            }
+        }
+
+        async function startPayScanner() {
+            const status = document.getElementById('pay-scanner-status');
+            if (typeof Html5Qrcode === 'undefined') {
+                if (status) status.textContent = 'Scanner indisponível neste dispositivo.';
+                return;
+            }
+            payScannerBusy = false;
+            if (status) status.textContent = 'Abrindo câmera…';
+            try {
+                await stopPayScanner();
+                payHtml5QrCode = new Html5Qrcode('pay-qr-reader');
+                await payHtml5QrCode.start(
+                    { facingMode: 'environment' },
+                    { fps: 8, qrbox: { width: 200, height: 200 }, aspectRatio: 1 },
+                    (decodedText) => handlePayQrScanned(decodedText),
+                    () => {}
+                );
+                if (status) status.textContent = 'Aponte para o QR Code de pagamento…';
+            } catch (err) {
+                console.warn('Erro câmera pagar:', err);
+                if (status) status.textContent = 'Câmera indisponível ou sem permissão.';
+            }
+        }
+
+        async function handlePayQrScanned(decodedText) {
+            if (payScannerBusy) return;
+            payScannerBusy = true;
+            const status = document.getElementById('pay-scanner-status');
+            if (status) status.textContent = 'QR lido. Consultando dados do recebedor…';
+
+            const req = parsePaymentRequestPayload(decodedText);
+            if (!req) {
+                if (status) status.textContent = 'QR de pagamento inválido.';
+                showToast('QR não é uma cobrança válida de LorePoints.');
+                payScannerBusy = false;
+                return;
+            }
+
+            try {
+                await stopPayScanner();
+                const [profile, rankInfo, payeePoints] = await Promise.all([
+                    fetchProfileByPubkey(req.pubkeyHex),
+                    fetchRewardsRankForPubkey(req.pubkeyHex),
+                    fetchPointsBalanceForPubkey(req.pubkeyHex)
+                ]);
+
+                const payeeName = profile.displayName || profile.person?.fullname || profile.username || 'Usuário Nostr';
+                const payeeUsername = `@${String(profile.username || 'usuario').replace(/^@/, '')}`;
+                const payeeLevel = rankInfo?.level ? `Nível ${rankInfo.level}` : 'Nível —';
+                const payeePointsText = `${Number(payeePoints ?? 0).toLocaleString('pt-BR')} LP`;
+
+                pendingPayInvoice = {
+                    pubkeyHex: req.pubkeyHex,
+                    npub: req.npub || profile.npub || req.pubkeyHex,
+                    amount: req.amount,
+                    nonce: req.nonce,
+                    payeeName,
+                    payeeUsername,
+                    payeeLevel,
+                    payeePoints: Number(payeePoints ?? 0)
+                };
+
+                document.getElementById('pay-payee-name').textContent = payeeName;
+                document.getElementById('pay-payee-username').textContent = payeeUsername;
+                document.getElementById('pay-payee-level').textContent = payeeLevel;
+                document.getElementById('pay-payee-points').textContent = payeePointsText;
+                document.getElementById('pay-invoice-amount').textContent = `${Number(req.amount).toLocaleString('pt-BR')} LP`;
+
+                const av = document.getElementById('pay-payee-avatar');
+                const avFb = document.getElementById('pay-payee-avatar-fallback');
+                if (profile.avatarUrl) {
+                    av.src = profile.avatarUrl;
+                    av.classList.remove('hidden');
+                    avFb.style.display = 'none';
+                } else {
+                    av.classList.add('hidden');
+                    avFb.style.display = 'flex';
+                }
+
+                renderPointsUI();
+                document.getElementById('pay-scanner-section').classList.add('hidden');
+                document.getElementById('pay-invoice-card').classList.remove('hidden');
+            } catch (e) {
+                console.error(e);
+                showToast('Erro ao carregar dados do recebedor.');
+                payScannerBusy = false;
+                startPayScanner();
+            }
+        }
+
+        window.openPayModal = function() {
+            setScanActionMenuOpen(false);
+            pendingPayInvoice = null;
+            document.getElementById('pay-invoice-card').classList.add('hidden');
+            document.getElementById('pay-scanner-section').classList.remove('hidden');
+            renderPointsUI();
+            renderHistoryLists();
+            document.getElementById('pay-modal').classList.remove('hidden');
+            startPayScanner();
+        };
+
+        window.closePayModal = async function() {
+            document.getElementById('pay-modal').classList.add('hidden');
+            await stopPayScanner();
+        };
+
+        window.executeQrPayment = async function() {
+            if (!pendingPayInvoice) return;
+            if (!state.sessionActive || !state.pubkeyHex) {
+                showToast('Faça login Nostr para efetuar pagamento.');
+                return;
+            }
+            if (pendingPayInvoice.pubkeyHex === state.pubkeyHex) {
+                showToast('Você não pode pagar o próprio QR Code.');
+                return;
+            }
+
+            const currentBal = Number(state.pointsBalance ?? 0);
+            const amount = Number(pendingPayInvoice.amount);
+            if (!Number.isFinite(amount) || amount <= 0) {
+                showToast('Valor inválido.');
+                return;
+            }
+            if (currentBal < amount) {
+                showToast('Saldo insuficiente de LorePoints.');
+                return;
+            }
+
+            const btn = document.getElementById('confirm-payment-btn');
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Processando...';
+            }
+
+            try {
+                const nextBal = currentBal - amount;
+                state.pointsBalance = nextBal;
+                setLocalPointsBalance(state.pubkeyHex, nextBal);
+
+                const txId = `tx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                const now = new Date();
+                const txEntry = {
+                    id: txId,
+                    direction: 'sent',
+                    amount,
+                    counterpartyPubkey: pendingPayInvoice.pubkeyHex,
+                    counterpartyName: pendingPayInvoice.payeeName,
+                    counterpartyUsername: pendingPayInvoice.payeeUsername,
+                    dateLabel: now.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+                    timestamp: now.getTime()
+                };
+
+                const updatedTxs = [txEntry, ...(state.transactions || [])].slice(0, 100);
+                state.transactions = updatedTxs;
+                saveLocalTransactions(state.pubkeyHex, updatedTxs);
+
+                renderPointsUI();
+                renderHistoryLists();
+
+                await Promise.all([
+                    publishWalletStateToNostr(nextBal, updatedTxs),
+                    publishPaymentNotificationToNostr(pendingPayInvoice.pubkeyHex, amount, txId)
+                ]);
+
+                showToast(`Pagamento de ${amount.toLocaleString('pt-BR')} LP efetuado e notificação enviada!`);
+                resetPayInvoice();
+            } catch (e) {
+                console.error(e);
+                showToast('Erro ao processar pagamento.');
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="fa-solid fa-check-circle mr-1.5"></i>Efetuar pagamento';
+                }
+            }
+        };
 
         function isMobileViewport() {
             return window.matchMedia('(max-width: 767px)').matches;
@@ -1249,6 +1928,7 @@
         }
 
         window.openCardScanner = async function() {
+            setScanActionMenuOpen(false);
             if (!isMobileViewport()) {
                 showToast('Scanner disponível apenas no mobile.');
                 return;
@@ -1302,18 +1982,21 @@
                 state.xp = null;
                 state.rank = null;
                 state.pointsBalance = null;
+                state.transactions = [];
                 if (syncBadge) syncBadge.innerHTML = '<i class="fa-solid fa-star text-amber-500 text-[9px]"></i>Sem sessão';
                 renderAll();
                 return;
             }
 
             state.pointsBalance = getLocalPointsBalance(state.pubkeyHex);
+            state.transactions = loadLocalTransactions(state.pubkeyHex);
             renderAll();
 
             const pointsPromise = fetchPointsBalanceForPubkey(state.pubkeyHex)
-                .then(bal => {
+                .then(async (bal) => {
                     state.pointsBalance = bal;
                     renderPointsUI();
+                    await syncTransactionsAndNotificationsForUser();
                 })
                 .catch(e => {
                     console.warn('Erro ao carregar saldo de pontos:', e);
@@ -1546,6 +2229,7 @@
                     fab.classList.toggle('pointer-events-none', !isClosed);
                     fab.classList.toggle('scale-90', !isClosed);
                 });
+                if (!isClosed) setScanActionMenuOpen(false);
             };
 
             const openContactPanel = (e) => {
