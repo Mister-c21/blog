@@ -685,16 +685,16 @@
                     <div>
                         <div class="sacrifice-title">
                             <i class="fa-solid fa-fire-flame-curved"></i>
-                            <span>Sacrificar 750 XP por 2.300 LP + 400 LP de bônus</span>
+                            <span id="sacrificeTitleText">Sacrificar 750 XP por 2.300 LP + 400 LP de bônus</span>
                         </div>
-                        <p class="sacrifice-desc">
-                            Converta 750 de XP acumulado em 2.700 LP totais (2.300 pontos + 400 de bônus) diretamente para o seu saldo.
+                        <p class="sacrifice-desc" id="sacrificeDescText">
+                            Disponível 1 vez por semana. O bônus de 400 LP é concedido apenas na primeira troca realizada.
                         </p>
                         <div class="sacrifice-xp-meta" id="sacrificeXpMeta">XP disponível: 0 XP</div>
                     </div>
                     <button type="button" class="sacrifice-btn" id="sacrificeXpBtn">
                         <i class="fa-solid fa-bolt"></i>
-                        <span>Sacrificar 750 XP (+2.700 LP)</span>
+                        <span id="sacrificeBtnLabel">Sacrificar 750 XP (+2.700 LP)</span>
                     </button>
                 </div>
             </section>
@@ -815,6 +815,9 @@
         const historyListEl = document.getElementById('historyList');
         const sacrificeXpMetaEl = document.getElementById('sacrificeXpMeta');
         const sacrificeXpBtnEl = document.getElementById('sacrificeXpBtn');
+        const sacrificeTitleTextEl = document.getElementById('sacrificeTitleText');
+        const sacrificeDescTextEl = document.getElementById('sacrificeDescText');
+        const sacrificeBtnLabelEl = document.getElementById('sacrificeBtnLabel');
 
         function getNostrSession() {
             try {
@@ -867,6 +870,61 @@
 
         function balanceStorageKey() {
             return 'lorepoints_credits_balance_' + String(currentUserPubkey || 'anon').toLowerCase();
+        }
+
+        function sacrificeMetaStorageKey() {
+            return 'lorepoints_xp_sacrifice_meta_' + String(currentUserPubkey || 'anon').toLowerCase();
+        }
+
+        function getSacrificeWeekKey() {
+            const now = new Date();
+            const sunday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+            return (
+                sunday.getFullYear() +
+                '-' +
+                String(sunday.getMonth() + 1).padStart(2, '0') +
+                '-' +
+                String(sunday.getDate()).padStart(2, '0')
+            );
+        }
+
+        function getSacrificeMeta() {
+            try {
+                const raw = localStorage.getItem(sacrificeMetaStorageKey());
+                const parsed = raw ? JSON.parse(raw) : null;
+                if (parsed && typeof parsed === 'object') {
+                    return {
+                        lastSacrificeWeek: typeof parsed.lastSacrificeWeek === 'string' ? parsed.lastSacrificeWeek : null,
+                        firstBonusClaimed: !!parsed.firstBonusClaimed
+                    };
+                }
+            } catch (_) {}
+            return {
+                lastSacrificeWeek: null,
+                firstBonusClaimed: false
+            };
+        }
+
+        function saveSacrificeMeta(meta) {
+            localStorage.setItem(sacrificeMetaStorageKey(), JSON.stringify({
+                lastSacrificeWeek: meta.lastSacrificeWeek || null,
+                firstBonusClaimed: !!meta.firstBonusClaimed
+            }));
+        }
+
+        function hasSacrificedThisWeek() {
+            const meta = getSacrificeMeta();
+            return meta.lastSacrificeWeek === getSacrificeWeekKey();
+        }
+
+        function getSacrificeRewardPoints() {
+            const meta = getSacrificeMeta();
+            const bonus = meta.firstBonusClaimed ? 0 : SACRIFICE_BONUS_POINTS;
+            return {
+                basePoints: SACRIFICE_BASE_POINTS,
+                bonusPoints: bonus,
+                totalPoints: SACRIFICE_BASE_POINTS + bonus
+            };
         }
 
         function rewardsStorageKey() {
@@ -951,11 +1009,35 @@
 
         function renderSacrificeXp() {
             const totalXp = getTotalAvailableXp();
+            const alreadyThisWeek = hasSacrificedThisWeek();
+            const reward = getSacrificeRewardPoints();
+
+            if (sacrificeTitleTextEl) {
+                sacrificeTitleTextEl.textContent = reward.bonusPoints > 0
+                    ? `Sacrificar ${SACRIFICE_XP_COST} XP por ${reward.basePoints.toLocaleString('pt-BR')} LP + ${reward.bonusPoints} LP de bônus`
+                    : `Sacrificar ${SACRIFICE_XP_COST} XP por ${reward.basePoints.toLocaleString('pt-BR')} LP`;
+            }
+
+            if (sacrificeDescTextEl) {
+                sacrificeDescTextEl.textContent = alreadyThisWeek
+                    ? 'Você já realizou a troca desta semana. Nova troca liberada no próximo domingo.'
+                    : (reward.bonusPoints > 0
+                        ? 'Disponível 1 vez por semana. O bônus de 400 LP é concedido apenas na primeira troca.'
+                        : 'Disponível 1 vez por semana. Bônus da primeira troca já resgatado.');
+            }
+
             if (sacrificeXpMetaEl) {
                 sacrificeXpMetaEl.textContent = `XP disponível: ${totalXp.toLocaleString('pt-BR')} XP`;
             }
+
+            if (sacrificeBtnLabelEl) {
+                sacrificeBtnLabelEl.textContent = alreadyThisWeek
+                    ? 'Sacrifício semanal já utilizado'
+                    : `Sacrificar ${SACRIFICE_XP_COST} XP (+${reward.totalPoints.toLocaleString('pt-BR')} LP)`;
+            }
+
             if (sacrificeXpBtnEl) {
-                sacrificeXpBtnEl.disabled = totalXp < SACRIFICE_XP_COST;
+                sacrificeXpBtnEl.disabled = alreadyThisWeek || totalXp < SACRIFICE_XP_COST;
             }
         }
 
@@ -1194,15 +1276,26 @@
         });
 
         sacrificeXpBtnEl.addEventListener('click', async () => {
+            if (hasSacrificedThisWeek()) {
+                showStatus('Você já utilizou a troca semanal de XP. Aguarde a próxima semana.');
+                renderSacrificeXp();
+                return;
+            }
+
             const totalXp = getTotalAvailableXp();
             if (totalXp < SACRIFICE_XP_COST) {
                 showStatus(`XP insuficiente! Você precisa de ${SACRIFICE_XP_COST} XP para realizar este sacrifício.`);
                 return;
             }
 
-            const gainedPoints = SACRIFICE_BASE_POINTS + SACRIFICE_BONUS_POINTS;
-            const nextBalance = getBalance() + gainedPoints;
+            const reward = getSacrificeRewardPoints();
+            const nextBalance = getBalance() + reward.totalPoints;
             localStorage.setItem(balanceStorageKey(), String(nextBalance));
+
+            saveSacrificeMeta({
+                lastSacrificeWeek: getSacrificeWeekKey(),
+                firstBonusClaimed: true
+            });
 
             const nextRewardsState = setTotalAvailableXp(totalXp - SACRIFICE_XP_COST);
 
@@ -1214,10 +1307,14 @@
                 minute: '2-digit'
             });
 
+            const historyLabel = reward.bonusPoints > 0
+                ? `Sacrifício de ${SACRIFICE_XP_COST} XP (${reward.basePoints} LP + ${reward.bonusPoints} LP bônus)`
+                : `Sacrifício de ${SACRIFICE_XP_COST} XP`;
+
             const newHistory = [
                 {
-                    title: `Sacrifício de ${SACRIFICE_XP_COST} XP (${SACRIFICE_BASE_POINTS} LP + ${SACRIFICE_BONUS_POINTS} LP bônus)`,
-                    totalCredits: gainedPoints,
+                    title: historyLabel,
+                    totalCredits: reward.totalPoints,
                     price: 0,
                     method: 'Sacrifício de XP',
                     date: now,
@@ -1236,7 +1333,10 @@
                 syncRewardsStateToNostr(nextRewardsState)
             ]);
 
-            showStatus(`Você sacrificou ${SACRIFICE_XP_COST} XP e recebeu +${formatLP(gainedPoints)} (${SACRIFICE_BASE_POINTS} LP + ${SACRIFICE_BONUS_POINTS} LP de bônus)!`);
+            const bonusText = reward.bonusPoints > 0
+                ? ` (${reward.basePoints.toLocaleString('pt-BR')} LP + ${reward.bonusPoints} LP de bônus)`
+                : '';
+            showStatus(`Você sacrificou ${SACRIFICE_XP_COST} XP e recebeu +${formatLP(reward.totalPoints)}${bonusText}!`);
         });
 
         buyCreditsBtn.addEventListener('click', () => {
