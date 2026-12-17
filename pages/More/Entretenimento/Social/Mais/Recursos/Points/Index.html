@@ -327,6 +327,83 @@
             border-top: 1px dashed rgba(148, 163, 184, 0.2);
         }
 
+        .sacrifice-card {
+            border: 1.5px solid rgba(192, 132, 252, 0.32);
+            border-radius: 20px;
+            padding: 20px 22px;
+            background: linear-gradient(145deg, rgba(35, 25, 65, 0.85), rgba(20, 16, 38, 0.9));
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+        }
+
+        @media (min-width: 768px) {
+            .sacrifice-card {
+                flex-direction: row;
+                align-items: center;
+                justify-content: space-between;
+            }
+        }
+
+        .sacrifice-title {
+            font-size: 16px;
+            font-weight: 800;
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .sacrifice-title i {
+            color: #f472b6;
+        }
+
+        .sacrifice-desc {
+            font-size: 13px;
+            color: var(--text-muted);
+            margin-top: 5px;
+            line-height: 1.45;
+        }
+
+        .sacrifice-xp-meta {
+            font-size: 12px;
+            font-weight: 700;
+            color: #d8b4fe;
+            margin-top: 6px;
+        }
+
+        .sacrifice-btn {
+            background: linear-gradient(90deg, #9333ea 0%, #ec4899 100%);
+            color: #ffffff;
+            border: none;
+            border-radius: 14px;
+            padding: 13px 20px;
+            font-size: 13px;
+            font-weight: 800;
+            cursor: pointer;
+            white-space: nowrap;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: transform 0.18s ease, box-shadow 0.22s ease, filter 0.2s ease, opacity 0.2s ease;
+            box-shadow: 0 6px 20px rgba(236, 72, 153, 0.32);
+        }
+
+        .sacrifice-btn:hover:not(:disabled),
+        .sacrifice-btn:focus-visible:not(:disabled) {
+            transform: translateY(-2px);
+            filter: brightness(1.08);
+            outline: none;
+        }
+
+        .sacrifice-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
         .checkout-panel {
             border: 1px solid var(--border-color);
             border-radius: 20px;
@@ -602,6 +679,26 @@
                 </div>
             </section>
 
+            <section>
+                <h2 class="section-title">Sacrificar XP</h2>
+                <div class="sacrifice-card">
+                    <div>
+                        <div class="sacrifice-title">
+                            <i class="fa-solid fa-fire-flame-curved"></i>
+                            <span>Sacrificar 750 XP por 2.300 LP + 400 LP de bônus</span>
+                        </div>
+                        <p class="sacrifice-desc">
+                            Converta 750 de XP acumulado em 2.700 LP totais (2.300 pontos + 400 de bônus) diretamente para o seu saldo.
+                        </p>
+                        <div class="sacrifice-xp-meta" id="sacrificeXpMeta">XP disponível: 0 XP</div>
+                    </div>
+                    <button type="button" class="sacrifice-btn" id="sacrificeXpBtn">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>Sacrificar 750 XP (+2.700 LP)</span>
+                    </button>
+                </div>
+            </section>
+
             <section class="checkout-panel">
                 <div>
                     <h2 class="section-title" style="margin-bottom: 10px;">Forma de pagamento</h2>
@@ -683,6 +780,11 @@
             'wss://relay.nostr.band'
         ];
         const NOSTR_D_TAG = 'lorepoints_wallet_v1';
+        const REWARDS_D_TAG = 'violet-rewards-v1';
+        const XP_PER_LEVEL = 1000;
+        const SACRIFICE_XP_COST = 750;
+        const SACRIFICE_BASE_POINTS = 2300;
+        const SACRIFICE_BONUS_POINTS = 400;
 
         // Preencha com o link de checkout da InfinitePay de cada pacote
         const INFINITEPAY_CHECKOUT_URLS = {
@@ -711,6 +813,8 @@
         const statusBanner = document.getElementById('statusBanner');
         const statusText = document.getElementById('statusText');
         const historyListEl = document.getElementById('historyList');
+        const sacrificeXpMetaEl = document.getElementById('sacrificeXpMeta');
+        const sacrificeXpBtnEl = document.getElementById('sacrificeXpBtn');
 
         function getNostrSession() {
             try {
@@ -763,6 +867,96 @@
 
         function balanceStorageKey() {
             return 'lorepoints_credits_balance_' + String(currentUserPubkey || 'anon').toLowerCase();
+        }
+
+        function rewardsStorageKey() {
+            return currentUserPubkey
+                ? 'violet_rewards_' + currentUserPubkey
+                : 'violet_rewards_guest';
+        }
+
+        function getRewardsState() {
+            try {
+                const raw = localStorage.getItem(rewardsStorageKey());
+                const parsed = raw ? JSON.parse(raw) : null;
+                if (parsed && typeof parsed === 'object') return parsed;
+            } catch (_) {}
+            return {
+                xp: 0,
+                level: 1,
+                points: getBalance(),
+                missions: [],
+                updatedAt: 0
+            };
+        }
+
+        function getTotalAvailableXp() {
+            const r = getRewardsState();
+            const level = Math.max(1, Math.floor(Number(r.level) || 1));
+            const xp = Math.max(0, Number(r.xp) || 0);
+            return (level - 1) * XP_PER_LEVEL + xp;
+        }
+
+        function setTotalAvailableXp(totalXp) {
+            const safeTotal = Math.max(0, Math.floor(Number(totalXp) || 0));
+            const nextLevel = Math.floor(safeTotal / XP_PER_LEVEL) + 1;
+            const nextXp = safeTotal % XP_PER_LEVEL;
+            const currentState = getRewardsState();
+            const nextState = {
+                ...currentState,
+                level: nextLevel,
+                xp: nextXp,
+                points: getBalance(),
+                updatedAt: Date.now()
+            };
+            localStorage.setItem(rewardsStorageKey(), JSON.stringify(nextState));
+            return nextState;
+        }
+
+        async function syncRewardsStateToNostr(rewardsObj) {
+            const sk = getPrivateKeyBytes();
+            if (!sk || !currentUserPubkey || !window.NostrTools || !rewardsObj) return false;
+            try {
+                if (!nostrPool) nostrPool = new NostrTools.SimplePool();
+                const signed = NostrTools.finalizeEvent({
+                    kind: 30078,
+                    created_at: Math.floor(Date.now() / 1000),
+                    tags: [
+                        ['d', REWARDS_D_TAG],
+                        ['client', 'violet-rewards']
+                    ],
+                    content: JSON.stringify({
+                        v: 1,
+                        xp: Number(rewardsObj.xp) || 0,
+                        level: Number(rewardsObj.level) || 1,
+                        points: Number(rewardsObj.points) || 0,
+                        accountCreatedBonusClaimed: !!rewardsObj.accountCreatedBonusClaimed,
+                        lastTenLevelBonusTier: Number(rewardsObj.lastTenLevelBonusTier) || 0,
+                        cycleStartDate: rewardsObj.cycleStartDate || null,
+                        claimedDays: rewardsObj.claimedDays || {},
+                        missedDays: rewardsObj.missedDays || {},
+                        lastFreqCheckDate: rewardsObj.lastFreqCheckDate || null,
+                        missionsDate: rewardsObj.missionsDate || null,
+                        missions: Array.isArray(rewardsObj.missions) ? rewardsObj.missions : [],
+                        updatedAt: Number(rewardsObj.updatedAt) || Date.now()
+                    })
+                }, sk);
+                await Promise.any(nostrPool.publish(NOSTR_RELAYS, signed));
+                return true;
+            } catch (e) {
+                console.warn('syncRewardsStateToNostr', e);
+                return false;
+            }
+        }
+
+        function renderSacrificeXp() {
+            const totalXp = getTotalAvailableXp();
+            if (sacrificeXpMetaEl) {
+                sacrificeXpMetaEl.textContent = `XP disponível: ${totalXp.toLocaleString('pt-BR')} XP`;
+            }
+            if (sacrificeXpBtnEl) {
+                sacrificeXpBtnEl.disabled = totalXp < SACRIFICE_XP_COST;
+            }
         }
 
         function historyStorageKey() {
@@ -976,7 +1170,7 @@
             historyListEl.innerHTML = list.map(entry => `
                 <div class="history-item">
                     <div class="history-meta">
-                        <span class="history-title">Recarga via ${entry.method} · ${formatBRL(entry.price)}</span>
+                        <span class="history-title">${entry.title || `Recarga via ${entry.method} · ${formatBRL(entry.price || 0)}`}</span>
                         <span class="history-date">${entry.date}</span>
                     </div>
                     <span class="history-amount">+${formatLP(entry.totalCredits)}</span>
@@ -997,6 +1191,52 @@
                 };
                 renderSummary();
             });
+        });
+
+        sacrificeXpBtnEl.addEventListener('click', async () => {
+            const totalXp = getTotalAvailableXp();
+            if (totalXp < SACRIFICE_XP_COST) {
+                showStatus(`XP insuficiente! Você precisa de ${SACRIFICE_XP_COST} XP para realizar este sacrifício.`);
+                return;
+            }
+
+            const gainedPoints = SACRIFICE_BASE_POINTS + SACRIFICE_BONUS_POINTS;
+            const nextBalance = getBalance() + gainedPoints;
+            localStorage.setItem(balanceStorageKey(), String(nextBalance));
+
+            const nextRewardsState = setTotalAvailableXp(totalXp - SACRIFICE_XP_COST);
+
+            const now = new Date().toLocaleString('pt-BR', {
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+
+            const newHistory = [
+                {
+                    title: `Sacrifício de ${SACRIFICE_XP_COST} XP (${SACRIFICE_BASE_POINTS} LP + ${SACRIFICE_BONUS_POINTS} LP bônus)`,
+                    totalCredits: gainedPoints,
+                    price: 0,
+                    method: 'Sacrifício de XP',
+                    date: now,
+                    ref: `xp_${Date.now()}`
+                },
+                ...getHistory()
+            ].slice(0, 15);
+
+            localStorage.setItem(historyStorageKey(), JSON.stringify(newHistory));
+            renderBalance();
+            renderSacrificeXp();
+            renderHistory();
+
+            await Promise.all([
+                saveWalletToNostr(nextBalance, newHistory),
+                syncRewardsStateToNostr(nextRewardsState)
+            ]);
+
+            showStatus(`Você sacrificou ${SACRIFICE_XP_COST} XP e recebeu +${formatLP(gainedPoints)} (${SACRIFICE_BASE_POINTS} LP + ${SACRIFICE_BONUS_POINTS} LP de bônus)!`);
         });
 
         buyCreditsBtn.addEventListener('click', () => {
@@ -1030,12 +1270,14 @@
             await waitForNostrTools();
             if (!initNostrFromSession() || !window.NostrTools) {
                 renderBalance();
+                renderSacrificeXp();
                 renderSummary();
                 renderHistory();
                 return;
             }
             nostrPool = new NostrTools.SimplePool();
             renderBalance();
+            renderSacrificeXp();
             renderSummary();
             renderHistory();
             await loadWalletFromNostr();
