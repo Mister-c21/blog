@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>LorePoints · Créditos</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script type="module">
+        import * as NostrTools from 'https://esm.sh/nostr-tools@2.10.4';
+        import { hexToBytes } from 'https://esm.sh/@noble/hashes@1.4.0/utils';
+        window.NostrTools = NostrTools;
+        window.nostrHexToBytes = hexToBytes;
+    </script>
     <style>
         :root {
             --bg-dark: #07060d;
@@ -653,16 +659,37 @@
     </div>
 
     <script>
-        const STORAGE_BALANCE_KEY = 'lorepoints_credits_balance';
-        const STORAGE_HISTORY_KEY = 'lorepoints_credits_history';
-        const PAYMENT_METHOD = 'InfinitePay';
+        (function () {
+            const L = './Social.html';
+            if (localStorage.getItem('isLoggedIn') !== 'true' || !localStorage.getItem('nostr_session')) {
+                window.location.replace(L);
+                return;
+            }
+            try {
+                const p = JSON.parse(localStorage.getItem('nostr_session'));
+                if (!p.privateKeyHex || !p.pubkey) throw 0;
+            } catch {
+                localStorage.removeItem('isLoggedIn');
+                localStorage.removeItem('nostr_session');
+                window.location.replace(L);
+            }
+        })();
 
-        // Opcional: preencha os links de checkout da InfinitePay por pacote se já tiver URLs fixas
+        const PAYMENT_METHOD = 'InfinitePay';
+        const NOSTR_RELAYS = [
+            'wss://relay.damus.io',
+            'wss://nos.lol',
+            'wss://relay.primal.net',
+            'wss://relay.nostr.band'
+        ];
+        const NOSTR_D_TAG = 'lorepoints_wallet_v1';
+
+        // Preencha com o link de checkout da InfinitePay de cada pacote
         const INFINITEPAY_CHECKOUT_URLS = {
-            'pkg-100': '',
-            'pkg-500': '',
-            'pkg-1200': '',
-            'pkg-3000': ''
+            'pkg-100': 'https://checkout.infinitepay.io/SEU_USUARIO/LINK_100LP',
+            'pkg-500': 'https://checkout.infinitepay.io/SEU_USUARIO/LINK_500LP',
+            'pkg-1200': 'https://checkout.infinitepay.io/SEU_USUARIO/LINK_1200LP',
+            'pkg-3000': 'https://checkout.infinitepay.io/SEU_USUARIO/LINK_3000LP'
         };
 
         let selectedPkg = {
@@ -671,6 +698,10 @@
             bonus: 0,
             price: 9.90
         };
+
+        let nostrPool = null;
+        let currentUserPubkey = null;
+        let currentUserNpub = null;
 
         const headerBalanceEl = document.getElementById('headerBalance');
         const heroBalanceEl = document.getElementById('heroBalance');
@@ -681,6 +712,71 @@
         const statusText = document.getElementById('statusText');
         const historyListEl = document.getElementById('historyList');
 
+        function getNostrSession() {
+            try {
+                return JSON.parse(localStorage.getItem('nostr_session') || 'null');
+            } catch {
+                return null;
+            }
+        }
+
+        function initNostrFromSession() {
+            const s = getNostrSession();
+            if (!s?.pubkey) return false;
+            currentUserPubkey = s.pubkey;
+            try {
+                currentUserNpub = window.NostrTools ? NostrTools.nip19.npubEncode(s.pubkey) : s.pubkey;
+            } catch {
+                currentUserNpub = s.pubkey;
+            }
+            return true;
+        }
+
+        function getPrivateKeyBytes() {
+            const s = getNostrSession();
+            if (!s?.privateKeyHex) return null;
+            try {
+                if (window.nostrHexToBytes) return window.nostrHexToBytes(s.privateKeyHex);
+                const hex = s.privateKeyHex;
+                const out = new Uint8Array(hex.length / 2);
+                for (let i = 0; i < out.length; i++) {
+                    out[i] = parseInt(hex.substr(i * 2, 2), 16);
+                }
+                return out;
+            } catch {
+                return null;
+            }
+        }
+
+        function waitForNostrTools(maxMs = 6000) {
+            return new Promise(resolve => {
+                if (window.NostrTools) return resolve(true);
+                const t0 = Date.now();
+                const id = setInterval(() => {
+                    if (window.NostrTools || Date.now() - t0 > maxMs) {
+                        clearInterval(id);
+                        resolve(!!window.NostrTools);
+                    }
+                }, 100);
+            });
+        }
+
+        function balanceStorageKey() {
+            return 'lorepoints_credits_balance_' + String(currentUserPubkey || 'anon').toLowerCase();
+        }
+
+        function historyStorageKey() {
+            return 'lorepoints_credits_history_' + String(currentUserPubkey || 'anon').toLowerCase();
+        }
+
+        function pendingStorageKey() {
+            return 'lorepoints_pending_payment_' + String(currentUserPubkey || 'anon').toLowerCase();
+        }
+
+        function processedStorageKey() {
+            return 'lorepoints_processed_tokens_' + String(currentUserPubkey || 'anon').toLowerCase();
+        }
+
         function formatBRL(value) {
             return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
         }
@@ -689,20 +785,20 @@
             return `${Number(value).toLocaleString('pt-BR')} LP`;
         }
 
+        function showStatus(msg) {
+            statusText.textContent = msg;
+            statusBanner.classList.add('show');
+        }
+
         function getBalance() {
-            const raw = localStorage.getItem(STORAGE_BALANCE_KEY);
+            const raw = localStorage.getItem(balanceStorageKey());
             const parsed = Number(raw);
             return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
         }
 
-        function setBalance(val) {
-            localStorage.setItem(STORAGE_BALANCE_KEY, String(val));
-            renderBalance();
-        }
-
         function getHistory() {
             try {
-                const raw = localStorage.getItem(STORAGE_HISTORY_KEY);
+                const raw = localStorage.getItem(historyStorageKey());
                 const list = raw ? JSON.parse(raw) : [];
                 return Array.isArray(list) ? list : [];
             } catch (_) {
@@ -710,11 +806,142 @@
             }
         }
 
-        function saveHistoryItem(item) {
-            const list = getHistory();
-            list.unshift(item);
-            localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(list.slice(0, 15)));
+        function getProcessedTokens() {
+            try {
+                const raw = localStorage.getItem(processedStorageKey());
+                const list = raw ? JSON.parse(raw) : [];
+                return Array.isArray(list) ? list : [];
+            } catch (_) {
+                return [];
+            }
+        }
+
+        function markTokenProcessed(token) {
+            if (!token) return;
+            const list = getProcessedTokens();
+            if (!list.includes(token)) {
+                list.unshift(token);
+                localStorage.setItem(processedStorageKey(), JSON.stringify(list.slice(0, 50)));
+            }
+        }
+
+        async function saveWalletToNostr(balance, history) {
+            const sk = getPrivateKeyBytes();
+            if (!sk || !currentUserPubkey || !window.NostrTools) return false;
+            try {
+                if (!nostrPool) nostrPool = new NostrTools.SimplePool();
+                const payload = {
+                    balance: Number(balance) || 0,
+                    history: Array.isArray(history) ? history.slice(0, 15) : [],
+                    updatedAt: Math.floor(Date.now() / 1000)
+                };
+                const signed = NostrTools.finalizeEvent({
+                    kind: 30078,
+                    created_at: Math.floor(Date.now() / 1000),
+                    tags: [['d', NOSTR_D_TAG]],
+                    content: JSON.stringify(payload)
+                }, sk);
+                await Promise.any(nostrPool.publish(NOSTR_RELAYS, signed));
+                return true;
+            } catch (e) {
+                console.warn('saveWalletToNostr', e);
+                return false;
+            }
+        }
+
+        async function loadWalletFromNostr() {
+            if (!window.NostrTools || !currentUserPubkey) return;
+            try {
+                if (!nostrPool) nostrPool = new NostrTools.SimplePool();
+                const ev = await nostrPool.get(NOSTR_RELAYS, {
+                    kinds: [30078],
+                    authors: [currentUserPubkey],
+                    '#d': [NOSTR_D_TAG]
+                });
+                if (ev?.content) {
+                    const parsed = JSON.parse(ev.content);
+                    if (Number.isFinite(Number(parsed.balance)) && Number(parsed.balance) >= 0) {
+                        const remoteBal = Number(parsed.balance);
+                        if (remoteBal > getBalance()) {
+                            localStorage.setItem(balanceStorageKey(), String(remoteBal));
+                            renderBalance();
+                        }
+                    }
+                    if (Array.isArray(parsed.history) && parsed.history.length > 0 && getHistory().length === 0) {
+                        localStorage.setItem(historyStorageKey(), JSON.stringify(parsed.history.slice(0, 15)));
+                        renderHistory();
+                    }
+                }
+            } catch (e) {
+                console.warn('loadWalletFromNostr', e);
+            }
+        }
+
+        function checkPaymentReturn() {
+            const params = new URLSearchParams(window.location.search);
+            const paymentStatus = (params.get('payment') || params.get('status') || '').toLowerCase();
+            const returnToken = params.get('order_nsu') || params.get('token') || '';
+            const isApproved =
+                paymentStatus === 'success' ||
+                paymentStatus === 'paid' ||
+                paymentStatus === 'approved' ||
+                params.has('transaction_nsu') ||
+                params.has('capture_method');
+
+            if (!isApproved) return;
+
+            const pendingRaw = localStorage.getItem(pendingStorageKey());
+            if (!pendingRaw) return;
+
+            let pending = null;
+            try {
+                pending = JSON.parse(pendingRaw);
+            } catch (_) {
+                localStorage.removeItem(pendingStorageKey());
+                return;
+            }
+
+            if (!pending || !pending.token || !pending.totalCredits) return;
+
+            if (getProcessedTokens().includes(pending.token)) {
+                localStorage.removeItem(pendingStorageKey());
+                return;
+            }
+            if (returnToken && returnToken !== pending.token) {
+                return;
+            }
+
+            markTokenProcessed(pending.token);
+            localStorage.removeItem(pendingStorageKey());
+
+            const nextBalance = getBalance() + Number(pending.totalCredits);
+            const now = new Date().toLocaleString('pt-BR', {
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+
+            const newHistory = [
+                {
+                    totalCredits: Number(pending.totalCredits),
+                    price: Number(pending.price),
+                    method: PAYMENT_METHOD,
+                    date: now,
+                    ref: pending.token
+                },
+                ...getHistory()
+            ].slice(0, 15);
+
+            localStorage.setItem(balanceStorageKey(), String(nextBalance));
+            localStorage.setItem(historyStorageKey(), JSON.stringify(newHistory));
+            renderBalance();
             renderHistory();
+            saveWalletToNostr(nextBalance, newHistory);
+
+            showStatus(`Pagamento confirmado! +${formatLP(pending.totalCredits)} adicionados ao seu saldo e salvos na rede.`);
+            window.history.replaceState({}, document.title, window.location.pathname);
         }
 
         function renderBalance() {
@@ -765,7 +992,8 @@
                     id: card.dataset.id,
                     points: Number(card.dataset.points),
                     bonus: Number(card.dataset.bonus),
-                    price: Number(card.dataset.price)
+                    price: Number(card.dataset.price),
+                    checkoutUrl: (card.dataset.checkoutUrl || '').trim()
                 };
                 renderSummary();
             });
@@ -773,39 +1001,48 @@
 
         buyCreditsBtn.addEventListener('click', () => {
             const totalCredits = selectedPkg.points + selectedPkg.bonus;
-            const customUrl = (INFINITEPAY_CHECKOUT_URLS[selectedPkg.id] || '').trim();
+            const customUrl = (INFINITEPAY_CHECKOUT_URLS[selectedPkg.id] || selectedPkg.checkoutUrl || '').trim();
 
-            if (customUrl) {
-                window.open(customUrl, '_blank', 'noopener,noreferrer');
+            if (!customUrl) {
+                showStatus('Configure o link da InfinitePay para este pacote antes de prosseguir.');
+                return;
             }
 
-            const nextBalance = getBalance() + totalCredits;
-            setBalance(nextBalance);
-
-            const now = new Date().toLocaleString('pt-BR', {
-                day: '2-digit',
-                month: '2-digit',
-                year: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit'
-            });
-
-            saveHistoryItem({
+            const token = `lp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+            const pendingPayment = {
+                token,
+                packageId: selectedPkg.id,
                 totalCredits,
                 price: selectedPkg.price,
-                method: PAYMENT_METHOD,
-                date: now
-            });
+                createdAt: Date.now()
+            };
+            localStorage.setItem(pendingStorageKey(), JSON.stringify(pendingPayment));
 
-            statusText.textContent = customUrl
-                ? `Checkout InfinitePay aberto e +${formatLP(totalCredits)} registrados no saldo.`
-                : `+${formatLP(totalCredits)} adicionados ao seu saldo via ${PAYMENT_METHOD}.`;
-            statusBanner.classList.add('show');
+            const separator = customUrl.includes('?') ? '&' : '?';
+            const redirectUrl = `${window.location.origin}${window.location.pathname}?payment=success&order_nsu=${encodeURIComponent(token)}`;
+            const checkoutWithParams = `${customUrl}${separator}order_nsu=${encodeURIComponent(token)}&redirect_url=${encodeURIComponent(redirectUrl)}`;
+
+            showStatus(`Redirecionando para a InfinitePay... Os +${formatLP(totalCredits)} serão adicionados assim que o pagamento retornar para esta página.`);
+            window.location.href = checkoutWithParams;
         });
 
-        renderBalance();
-        renderSummary();
-        renderHistory();
+        async function bootCredits() {
+            await waitForNostrTools();
+            if (!initNostrFromSession() || !window.NostrTools) {
+                renderBalance();
+                renderSummary();
+                renderHistory();
+                return;
+            }
+            nostrPool = new NostrTools.SimplePool();
+            renderBalance();
+            renderSummary();
+            renderHistory();
+            await loadWalletFromNostr();
+            checkPaymentReturn();
+        }
+
+        bootCredits();
     </script>
 </body>
 </html>
