@@ -200,6 +200,10 @@
             </div>
         </div>
         <div class="flex items-center gap-1">
+            <div id="quotaRemainingBadge" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-[11px] font-bold text-secondary whitespace-nowrap mr-1" title="Tempo mensal restante para reprodução direta">
+                <i class="fa-regular fa-hourglass-half text-[10px]"></i>
+                <span id="quotaRemainingText">500h 00m</span>
+            </div>
             <button type="button" id="legalInfoHeaderBtn" onclick="openLegalTermsPopup(false)" class="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-700" title="Informações Legais e Termos de Uso" aria-label="Informações Legais e Termos de Uso"><i class="fa-solid fa-circle-info"></i></button>
             <button type="button" onclick="openModal('historyModal')" class="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-700" title="Histórico"><i class="fa-regular fa-clock"></i></button>
             <button type="button" onclick="openModal('savedModal')" class="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-700" title="Salvos"><i class="fa-regular fa-bookmark"></i></button>
@@ -340,6 +344,23 @@
                     </div>
                 </div>
             </div>
+            <div id="quotaExhaustedOverlay" class="lp-player-warn-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="quotaExhaustedTitle">
+                <div class="lp-player-warn-card">
+                    <span class="lp-warn-badge"><i class="fa-solid fa-hourglass-end"></i> Limite mensal atingido</span>
+                    <h3 id="quotaExhaustedTitle" class="text-sm sm:text-base font-extrabold text-white">Seu tempo mensal de reprodução direta acabou</h3>
+                    <p id="quotaExhaustedCopy" class="lp-warn-copy">Você utilizou todas as <strong>500 horas</strong> disponíveis neste mês. O play direto será restabelecido no dia <strong>1º do próximo mês</strong>.</p>
+                    <div class="lp-warn-actions">
+                        <button type="button" onclick="chooseOfficialStreamingFromWarning()" class="lp-warn-stream-btn">
+                            <span><i class="fa-solid fa-tv mr-1"></i> Ir para os Streamings <i class="fa-solid fa-arrow-up-right-from-square text-[10px] ml-0.5"></i></span>
+                            <span class="sub">Continuar fora do player direto</span>
+                        </button>
+                        <button type="button" onclick="closeQuotaExhaustedOverlay()" class="lp-warn-proceed-btn">
+                            <span>Fechar aviso</span>
+                            <span class="sub">Explorar ficha e Wikipédia</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
             <div id="mediaLoadingOverlay" class="hidden absolute inset-0 bg-black/70 z-20 flex flex-col items-center justify-center gap-2 pointer-events-none">
                 <i class="fa-solid fa-spinner fa-spin text-secondary text-2xl"></i>
                 <span class="text-xs text-gray-300" id="mediaLoadingText">Carregando TMDB...</span>
@@ -357,6 +378,10 @@
                     <span id="detailPlatformLabel">Catálogo TMDB · EmbedMovies</span>
                     <span class="text-secondary"><i class="fa-solid fa-film"></i> EmbedMovies</span>
                 </div>
+            </div>
+            <div class="flex items-center justify-between bg-white/5 border border-white/10 rounded-xl px-4 py-2 text-[11px] text-gray-300">
+                <span><i class="fa-regular fa-hourglass-half text-amber-300 mr-1.5"></i>Tempo restante no mês</span>
+                <strong id="detailQuotaRemainingText" class="text-white font-extrabold">500h 00m</strong>
             </div>
             <div class="grid grid-cols-2 gap-2.5 items-stretch">
                 <button type="button" id="watchPlayerBtn" onclick="startMainPlayerFromTrailer()" class="bg-secondary hover:opacity-95 text-white font-bold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center gap-2 transition cursor-pointer">
@@ -553,9 +578,9 @@ const LEGAL_TERMS_VERSION = 'lorespace-legal-terms-v1';
 // --- SISTEMA DE CACHE DAS APIS (TMDB & WIKIPEDIA) ---
 const LP_API_CACHE_PREFIX = 'lp_api_cache_v1:';
 const LP_API_CACHE_TTL = {
-    catalog: 30 * 60 * 1000,      // 30 min para descoberta/catálogos/buscas TMDB
-    details: 6 * 60 * 60 * 1000,     // 6h para detalhes de título, vídeos e temporadas TMDB
-    wiki: 12 * 60 * 60 * 1000       // 12h para consultas e artigos da Wikipédia
+    catalog: 30 * 60 * 1000,
+    details: 6 * 60 * 60 * 1000,
+    wiki: 12 * 60 * 60 * 1000
 };
 const _lpMemoryCache = new Map();
 const _lpInflightRequests = new Map();
@@ -595,7 +620,6 @@ function writeApiCache(key, value, ttlMs){
     try{
         localStorage.setItem(LP_API_CACHE_PREFIX + key, JSON.stringify(entry));
     }catch(_){
-        // Se localStorage atingir cota, limpa entradas expiradas ou antigas do cache da API
         try{
             const now = Date.now();
             const cacheKeys = [];
@@ -681,6 +705,182 @@ let _wikiSubmodalSeq=0;
 let _activeWikiLang='pt';
 window.__lpWikiStoryItems=window.__lpWikiStoryItems||[];
 window.__lpWikiRelatedItems=window.__lpWikiRelatedItems||[];
+
+// --- COTA MENSAL (500H + 100H BÔNUS 1º MÊS + CONTADOR + RESET DIA 1º) ---
+const MONTHLY_QUOTA_SECONDS = 500 * 3600;
+const BONUS_QUOTA_SECONDS = 100 * 3600;
+const QUOTA_STORAGE_PREFIX = 'lp_monthly_quota_v1:';
+const FIRST_SEEN_STORAGE_PREFIX = 'lp_quota_first_seen_v1:';
+let _quotaTickInterval = null;
+let _quotaNotifiedCycle = '';
+
+function getCurrentMonthCycleKey(date = new Date()){
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+}
+
+function getNextMonthFirstDayLabel(date = new Date()){
+    const nextFirst = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+    return nextFirst.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function getQuotaOwnerKey(){
+    const pk = (currentUserData && currentUserData.pubkey) ? String(currentUserData.pubkey).trim().toLowerCase() : '';
+    return pk || 'guest';
+}
+
+function getFirstSeenStorageKey(owner = getQuotaOwnerKey()){
+    return FIRST_SEEN_STORAGE_PREFIX + owner;
+}
+
+function ensureFirstSeenRecord(cycle = getCurrentMonthCycleKey()){
+    const owner = getQuotaOwnerKey();
+    const key = getFirstSeenStorageKey(owner);
+    try{
+        const raw = localStorage.getItem(key);
+        if(raw){
+            const parsed = JSON.parse(raw);
+            if(parsed && typeof parsed.firstSeenCycle === 'string' && /^\d{4}-\d{2}$/.test(parsed.firstSeenCycle)){
+                return parsed;
+            }
+        }
+    }catch(_){}
+    const record = { firstSeenCycle: cycle, firstSeenAt: Date.now(), bonusSeconds: BONUS_QUOTA_SECONDS };
+    try{ localStorage.setItem(key, JSON.stringify(record)); }catch(_){}
+    return record;
+}
+
+function getMonthlyQuotaLimitSeconds(cycle = getCurrentMonthCycleKey()){
+    const firstSeen = ensureFirstSeenRecord(cycle);
+    const hasFirstMonthBonus = firstSeen.firstSeenCycle === cycle;
+    return MONTHLY_QUOTA_SECONDS + (hasFirstMonthBonus ? BONUS_QUOTA_SECONDS : 0);
+}
+
+function getQuotaStorageKey(){
+    return QUOTA_STORAGE_PREFIX + getQuotaOwnerKey();
+}
+
+function loadMonthlyQuotaState(){
+    const cycle = getCurrentMonthCycleKey();
+    const limitSeconds = getMonthlyQuotaLimitSeconds(cycle);
+    const fallback = { cycle, usedSeconds: 0, limitSeconds, updatedAt: Date.now() };
+    try{
+        const raw = localStorage.getItem(getQuotaStorageKey());
+        if(!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        if(!parsed || parsed.cycle !== cycle) return fallback;
+        const used = Math.max(0, Math.min(limitSeconds, Number(parsed.usedSeconds) || 0));
+        return { cycle, usedSeconds: used, limitSeconds, updatedAt: parsed.updatedAt || Date.now() };
+    }catch(_){
+        return fallback;
+    }
+}
+
+function saveMonthlyQuotaState(state){
+    try{ localStorage.setItem(getQuotaStorageKey(), JSON.stringify(state)); }catch(_){}
+}
+
+function getRemainingQuotaSeconds(){
+    const st = loadMonthlyQuotaState();
+    return Math.max(0, st.limitSeconds - st.usedSeconds);
+}
+
+function formatRemainingQuotaClock(seconds){
+    const safe = Math.max(0, Math.floor(Number(seconds) || 0));
+    const hours = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    return `${hours}h ${String(mins).padStart(2, '0')}m`;
+}
+
+function updateQuotaCounterUI(){
+    const st = loadMonthlyQuotaState();
+    const remaining = Math.max(0, st.limitSeconds - st.usedSeconds);
+    const clock = formatRemainingQuotaClock(remaining);
+    const isFirstMonth = st.limitSeconds > MONTHLY_QUOTA_SECONDS;
+
+    const headerText = document.getElementById('quotaRemainingText');
+    const headerBadge = document.getElementById('quotaRemainingBadge');
+    if(headerText) headerText.textContent = isFirstMonth ? `${clock} (bônus)` : clock;
+    if(headerBadge){
+        headerBadge.classList.toggle('border-red-300', remaining === 0);
+        headerBadge.classList.toggle('bg-red-50', remaining === 0);
+        headerBadge.classList.toggle('text-red-600', remaining === 0);
+    }
+
+    const detailText = document.getElementById('detailQuotaRemainingText');
+    if(detailText){
+        detailText.textContent = isFirstMonth ? `${clock} · inclui 100h bônus` : clock;
+        detailText.classList.toggle('text-red-400', remaining === 0);
+        detailText.classList.toggle('text-white', remaining > 0);
+    }
+}
+
+function showQuotaExhaustedNotice(forceToast = false){
+    const st = loadMonthlyQuotaState();
+    const totalHours = Math.round(st.limitSeconds / 3600);
+    const resetDateStr = getNextMonthFirstDayLabel();
+    const copyEl = document.getElementById('quotaExhaustedCopy');
+    if(copyEl){
+        copyEl.innerHTML = `Você utilizou todas as <strong>${totalHours} horas</strong> disponíveis no ciclo <strong>${st.cycle}</strong>. O play direto será restabelecido em <strong>${resetDateStr}</strong>.`;
+    }
+    document.getElementById('quotaExhaustedOverlay')?.classList.remove('hidden');
+
+    if(forceToast && _quotaNotifiedCycle !== st.cycle){
+        _quotaNotifiedCycle = st.cycle;
+        if('Notification' in window && Notification.permission === 'granted'){
+            try{
+                new Notification(`LorePlay · Limite de ${totalHours}h atingido`, {
+                    body: `Seu tempo mensal acabou. O play direto volta em ${resetDateStr}.`
+                });
+            }catch(_){}
+        }
+    }
+}
+
+function closeQuotaExhaustedOverlay(){
+    document.getElementById('quotaExhaustedOverlay')?.classList.add('hidden');
+}
+
+function enforceMonthlyQuotaOrBlock(){
+    updateQuotaCounterUI();
+    if(getRemainingQuotaSeconds() > 0){
+        closeQuotaExhaustedOverlay();
+        return true;
+    }
+    const iframe = document.getElementById('embedPlayerFrame');
+    if(iframe) iframe.removeAttribute('src');
+    isShowingTrailer = true;
+    updateWatchButtonLabel();
+    updateEpisodeNavVisibility();
+    showQuotaExhaustedNotice(true);
+    return false;
+}
+
+function startMonthlyQuotaMeter(){
+    updateQuotaCounterUI();
+    if(_quotaTickInterval) return;
+    _quotaTickInterval = setInterval(() => {
+        const detailOpen = !document.getElementById('detailModal')?.classList.contains('hidden');
+        if(!detailOpen || isShowingTrailer || document.hidden){
+            updateQuotaCounterUI();
+            return;
+        }
+        const state = loadMonthlyQuotaState();
+        if(state.usedSeconds >= state.limitSeconds){
+            enforceMonthlyQuotaOrBlock();
+            return;
+        }
+        state.usedSeconds = Math.min(state.limitSeconds, state.usedSeconds + 1);
+        state.updatedAt = Date.now();
+        saveMonthlyQuotaState(state);
+        updateQuotaCounterUI();
+        if(state.usedSeconds >= state.limitSeconds){
+            enforceMonthlyQuotaOrBlock();
+        }
+    }, 1000);
+}
+// --- FIM DO CONTROLE DE COTA MENSAL ---
 
 function isLegalTermsAccepted(){
     return !!(legalAcceptanceRecord && legalAcceptanceRecord.accepted === true && legalAcceptanceRecord.version === LEGAL_TERMS_VERSION);
@@ -1117,11 +1317,13 @@ function closeWatchWarningContainer(){
 
 function chooseOfficialStreamingFromWarning(){
     closeWatchWarningContainer();
+    closeQuotaExhaustedOverlay();
     toggleStreamingPlatformsSelector(true);
     document.getElementById('streamingPlatformsPanel')?.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 
 function proceedWithMainPlayerExecution(){
+    if(!enforceMonthlyQuotaOrBlock())return;
     const full=currentItemFullData;
     if(!full)return;
     const isMovie=full.type==='movies';
@@ -1142,6 +1344,7 @@ function confirmProceedPlayerAtOwnRisk(){
 
 function startMainPlayerFromTrailer(){
     if(!enforceLegalGate())return;
+    if(!enforceMonthlyQuotaOrBlock())return;
     if(!currentItemFullData)return;
     const warnEl=document.getElementById('watchWarningContainer');
     if(warnEl){
@@ -1196,6 +1399,7 @@ function buildEmbedPlayerUrl(tmdbId,isMovie,season,episode){
 }
 
 function loadEmbedIntoPlayer(tmdbId,isMovie,season,episode,audioMode){
+    if(!enforceMonthlyQuotaOrBlock())return;
     const iframe=document.getElementById('embedPlayerFrame');
     if(!iframe||!tmdbId)return;
     isShowingTrailer=false;
@@ -1208,6 +1412,7 @@ function loadEmbedIntoPlayer(tmdbId,isMovie,season,episode,audioMode){
 
 function clearPlayerPath(){
     closeWatchWarningContainer();
+    closeQuotaExhaustedOverlay();
     isShowingTrailer=true;
     currentTrailerUrl='';
     updateWatchButtonLabel();
@@ -1319,6 +1524,7 @@ function updateEpisodeNavVisibility(){
     nextBtn.classList.toggle('visible',seq.length>1&&idx>=0&&idx<seq.length-1);
 }
 async function goToEpisodeAt(index){
+    if(!enforceMonthlyQuotaOrBlock())return;
     const seq=getEpisodeSequence();if(index<0||index>=seq.length)return;
     const target=seq[index];
     activeSeason=target.season;
@@ -1934,6 +2140,7 @@ function openWikiSmartSearch(engine){
 async function openDetailModal(title,img,desc,item=null){
     if(!enforceLegalGate())return;
     clearPlayerPath();
+    updateQuotaCounterUI();
     document.getElementById('episodePrevBtn')?.classList.remove('visible');
     document.getElementById('episodeNextBtn')?.classList.remove('visible');
     currentDetailTitle=title;currentDetailImg=img;
@@ -2038,6 +2245,7 @@ function renderDetailEpisodesUI(){
 }
 async function selectEpisode(ep,btn){
     if(!enforceLegalGate())return;
+    if(!enforceMonthlyQuotaOrBlock())return;
     activeEpisodeKey=Number(ep);
     document.querySelectorAll('#episodesContainer .ep-btn').forEach(b=>b.className='ep-btn w-12 h-12 rounded-xl bg-white/10 text-white font-bold text-sm shrink-0');
     if(btn)btn.className='ep-btn w-12 h-12 rounded-xl bg-white text-gray-900 font-bold text-sm shrink-0 shadow-md';
@@ -2047,6 +2255,7 @@ async function selectEpisode(ep,btn){
 }
 async function changeSeason(s){
     if(!enforceLegalGate())return;
+    if(!enforceMonthlyQuotaOrBlock())return;
     activeSeason=Number(s);
     activeEpisodeKey=1;
     renderSeasonsTabBar();
@@ -2066,6 +2275,7 @@ async function changeSeason(s){
 async function switchPlaybackAudioMode(v){
     activePlaybackAudioMode=v;
     if(isShowingTrailer)return;
+    if(!enforceMonthlyQuotaOrBlock())return;
     updateAudioBadge(v);
     const isMovie=currentItemFullData?.type==='movies';
     const tmdbId=currentItemFullData?.tmdbId||parseTmdbIdFromDTag(currentItemFullData?._dTag);
@@ -2291,6 +2501,8 @@ function applyUserMeta(meta){
     }
     renderSavedModalList();renderHistoryModalList();if(catalogMode==='continue')renderCatalog();
     updateLegalTermsUI();
+    ensureFirstSeenRecord();
+    updateQuotaCounterUI();
 }
 
 async function initTmdbCatalogs(){
@@ -2310,6 +2522,8 @@ async function initTmdbCatalogs(){
 
 loadSessionFromNostr();
 loadSessionAvatar();
+ensureFirstSeenRecord();
+startMonthlyQuotaMeter();
 updateLegalTermsUI();
 renderSkeletonGrid();
 rebuildBannerFromCatalog();
@@ -2406,7 +2620,6 @@ bootPartnerSlots();
         }
     }
 
-    // Bloqueia pop-ups ou redirecionamentos não solicitados via window.open
     const nativeOpen=window.open.bind(window);
     let userInitiatedAllowUntil=0;
     document.addEventListener('pointerdown',()=>{
@@ -2420,7 +2633,6 @@ bootPartnerSlots();
         return nativeOpen(url,target,features);
     };
 
-    // Remove elementos/scripts de anúncios externos injetados dinamicamente sem tocar nos slots parceiros Nostr
     const domObserver=new MutationObserver(mutations=>{
         for(const m of mutations){
             for(const node of m.addedNodes){
@@ -2443,7 +2655,6 @@ bootPartnerSlots();
     });
     domObserver.observe(document.documentElement,{childList:true,subtree:true});
 
-    // Detecta bloqueador externo (ex.: uBlock Origin / Brave Shields) ao abrir a página
     function detectExternalAdblocker(){
         return new Promise(resolve=>{
             const bait=document.createElement('div');
