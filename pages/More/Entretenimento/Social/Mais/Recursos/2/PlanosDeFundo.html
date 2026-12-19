@@ -228,6 +228,21 @@
                     </select>
                 </div>
                 <div>
+                    <label class="block text-xs font-semibold uppercase text-gray-500 mb-1">Cobrança do plano de fundo</label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" onclick="setPostPaidMode(false)" id="post-price-free" class="flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all bg-secondary text-white shadow-md">
+                            <span>Grátis</span>
+                        </button>
+                        <button type="button" onclick="setPostPaidMode(true)" id="post-price-paid" class="flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all glass-card text-gray-700 border border-gray-200">
+                            <span>Pago (LP)</span>
+                        </button>
+                    </div>
+                    <div id="post-lp-input-wrap" class="hidden mt-2">
+                        <input type="number" id="post-price-lp" min="1" max="1200" step="1" value="300" placeholder="Valor em LP (máx. 1200)" oninput="clampPostLpInput()" class="w-full px-4 py-2.5 rounded-xl glass-card border border-gray-200 text-sm focus:outline-none focus:border-secondary bg-white">
+                        <p class="text-[10px] text-gray-400 mt-1">Entre 1 e 1200 LP. O valor vai direto para a conta do dono do background.</p>
+                    </div>
+                </div>
+                <div>
                     <label class="block text-xs font-semibold uppercase text-gray-500 mb-1">Tipo de plano de fundo</label>
                     <div class="grid grid-cols-2 gap-2">
                         <button type="button" onclick="setPostAnimated(false)" id="post-anim-static" class="flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all bg-secondary text-white shadow-md">
@@ -353,6 +368,222 @@
         /* ===== Listagens de wallpaper na rede ===== */
         const LISTING_KIND = 30078;
         const LISTING_T_TAG = 'violet-wallpaper';
+        const LP_WALLET_D_TAG = 'lorepoints_wallet_v1';
+        const MAX_WALLPAPER_LP = 1200;
+
+        function normalizePriceLp(val) {
+            const n = Math.floor(Number(val) || 0);
+            if (!Number.isFinite(n) || n <= 0) return 0;
+            return Math.min(MAX_WALLPAPER_LP, n);
+        }
+
+        function getOwnerWalletKey() {
+            const pk = (currentUserData && currentUserData.pubkey) ? String(currentUserData.pubkey).trim().toLowerCase() : 'anon';
+            return pk || 'anon';
+        }
+
+        function getPurchasedWallpapersKey() {
+            return 'lp_wallpaper_purchased_' + getOwnerWalletKey();
+        }
+
+        function getPurchasedSet() {
+            try {
+                const raw = localStorage.getItem(getPurchasedWallpapersKey());
+                const arr = raw ? JSON.parse(raw) : [];
+                return new Set(Array.isArray(arr) ? arr.map(String) : []);
+            } catch (_) { return new Set(); }
+        }
+
+        function markWallpaperPurchased(id) {
+            if (!id) return;
+            const set = getPurchasedSet();
+            set.add(String(id));
+            try { localStorage.setItem(getPurchasedWallpapersKey(), JSON.stringify(Array.from(set))); } catch (_) {}
+        }
+
+        function isWallpaperUnlocked(wp) {
+            if (!wp) return true;
+            const price = normalizePriceLp(wp.priceLp);
+            if (price <= 0) return true;
+            if (wp.isMyPost || (currentUserData.pubkey && wp.authorPubkey && currentUserData.pubkey === wp.authorPubkey)) return true;
+            return getPurchasedSet().has(String(wp.id));
+        }
+
+        function readWalletFromStorage(pubkey) {
+            const owner = String(pubkey || getOwnerWalletKey()).trim().toLowerCase();
+            const keys = [
+                'lorepoints_credits_balance_' + owner,
+                'loresocial_streaming_points_' + owner,
+                'loresocial_points_' + owner
+            ];
+            for (const k of keys) {
+                try {
+                    const v = localStorage.getItem(k);
+                    if (v === null || v === '') continue;
+                    if (/^\d+(\.\d+)?$/.test(String(v).trim())) return Math.max(0, Math.floor(Number(v)));
+                    const p = JSON.parse(v);
+                    if (typeof p === 'number' && Number.isFinite(p)) return Math.max(0, Math.floor(p));
+                    if (p && typeof p.balance === 'number') return Math.max(0, Math.floor(p.balance));
+                    if (p && typeof p.points === 'number') return Math.max(0, Math.floor(p.points));
+                } catch (_) {}
+            }
+            return 0;
+        }
+
+        function writeWalletToStorage(pubkey, balance) {
+            const owner = String(pubkey || getOwnerWalletKey()).trim().toLowerCase();
+            const val = Math.max(0, Math.floor(Number(balance) || 0));
+            const keys = [
+                'lorepoints_credits_balance_' + owner,
+                'loresocial_streaming_points_' + owner,
+                'loresocial_points_' + owner
+            ];
+            for (const k of keys) {
+                try {
+                    const raw = localStorage.getItem(k);
+                    if (raw !== null) {
+                        try {
+                            const p = JSON.parse(raw);
+                            if (p && typeof p === 'object' && !Array.isArray(p)) {
+                                if ('balance' in p) { p.balance = val; localStorage.setItem(k, JSON.stringify(p)); continue; }
+                                if ('points' in p) { p.points = val; localStorage.setItem(k, JSON.stringify(p)); continue; }
+                            }
+                        } catch (_) {}
+                    }
+                    localStorage.setItem(k, String(val));
+                } catch (_) {}
+            }
+        }
+
+        function appendWalletHistory(pubkey, entry) {
+            const owner = String(pubkey || getOwnerWalletKey()).trim().toLowerCase();
+            const key = 'lorepoints_credits_history_' + owner;
+            try {
+                const raw = localStorage.getItem(key);
+                const prev = raw ? JSON.parse(raw) : [];
+                const next = [entry, ...(Array.isArray(prev) ? prev : [])].slice(0, 15);
+                localStorage.setItem(key, JSON.stringify(next));
+                return next;
+            } catch (_) { return [entry]; }
+        }
+
+        async function fetchWalletEvent(pubkey) {
+            if (!pubkey) return { balance: readWalletFromStorage(pubkey), history: [] };
+            try {
+                const events = await pool.querySync(RELAYS, {
+                    kinds: [LISTING_KIND],
+                    authors: [pubkey],
+                    '#d': [LP_WALLET_D_TAG],
+                    limit: 5
+                });
+                if (events && events.length) {
+                    events.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+                    const parsed = JSON.parse(events[0].content || '{}');
+                    const bal = Number(parsed?.balance);
+                    const hist = Array.isArray(parsed?.history) ? parsed.history : [];
+                    if (Number.isFinite(bal) && bal >= 0) {
+                        return { balance: Math.max(0, Math.floor(bal)), history: hist };
+                    }
+                }
+            } catch (_) {}
+            return { balance: readWalletFromStorage(pubkey), history: [] };
+        }
+
+        async function publishWalletState(balance, history) {
+            if (!isLoggedIn()) return false;
+            try {
+                const ev = NostrTools.finalizeEvent({
+                    kind: LISTING_KIND,
+                    created_at: Math.floor(Date.now() / 1000),
+                    tags: [['d', LP_WALLET_D_TAG]],
+                    content: JSON.stringify({
+                        balance: Math.max(0, Math.floor(Number(balance) || 0)),
+                        history: Array.isArray(history) ? history.slice(0, 15) : [],
+                        updatedAt: Math.floor(Date.now() / 1000)
+                    })
+                }, currentUserData.privateKey);
+                await Promise.any(pool.publish(RELAYS, ev));
+                return true;
+            } catch (e) {
+                console.warn('publishWalletState:', e);
+                return false;
+            }
+        }
+
+        async function transferLpToWallpaperOwner(wp) {
+            const cost = normalizePriceLp(wp && wp.priceLp);
+            if (cost <= 0 || isWallpaperUnlocked(wp)) return true;
+            if (!isLoggedIn()) {
+                showToast('Faça login Nostr para adquirir este plano de fundo.');
+                return false;
+            }
+            const buyerWallet = await fetchWalletEvent(currentUserData.pubkey);
+            const buyerBal = Math.max(readWalletFromStorage(currentUserData.pubkey), buyerWallet.balance);
+            if (buyerBal < cost) {
+                showToast(`Saldo insuficiente: ${buyerBal} LP (necessário ${cost} LP).`);
+                return false;
+            }
+
+            const nowStr = new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+            const nextBuyerBal = buyerBal - cost;
+            const buyerHist = appendWalletHistory(currentUserData.pubkey, {
+                title: `Wallpaper · ${wp.title || 'Plano de fundo'}`,
+                totalCredits: -cost,
+                price: 0,
+                method: 'LorePoints',
+                date: nowStr,
+                ref: `wp_buy_${wp.id}_${Date.now()}`
+            });
+            writeWalletToStorage(currentUserData.pubkey, nextBuyerBal);
+            await publishWalletState(nextBuyerBal, buyerHist);
+
+            const ownerPubkey = String(wp.authorPubkey || '').trim();
+            if (ownerPubkey && ownerPubkey !== currentUserData.pubkey) {
+                const ownerWallet = await fetchWalletEvent(ownerPubkey);
+                const nextOwnerBal = (ownerWallet.balance || 0) + cost;
+                const ownerHist = [
+                    {
+                        title: `Venda Wallpaper · ${wp.title || 'Plano de fundo'}`,
+                        totalCredits: cost,
+                        price: 0,
+                        method: 'LorePoints',
+                        date: nowStr,
+                        ref: `wp_sale_${wp.id}_${Date.now()}`
+                    },
+                    ...(ownerWallet.history || [])
+                ].slice(0, 15);
+                writeWalletToStorage(ownerPubkey, nextOwnerBal);
+
+                // Publica nota NIP-01 de transferência direcionada ao dono (p tag) para indexação na rede
+                try {
+                    const tipEv = NostrTools.finalizeEvent({
+                        kind: 1,
+                        created_at: Math.floor(Date.now() / 1000),
+                        tags: [
+                            ['p', ownerPubkey],
+                            ['t', 'lorepoints-transfer'],
+                            ['amount', String(cost)],
+                            ['wallpaper', String(wp.id || '')]
+                        ],
+                        content: JSON.stringify({
+                            app: 'LorePlay',
+                            type: 'lp-transfer',
+                            to: ownerPubkey,
+                            amount: cost,
+                            wallpaperId: wp.id,
+                            title: wp.title || 'Wallpaper',
+                            targetBalance: nextOwnerBal,
+                            targetHistory: ownerHist
+                        })
+                    }, currentUserData.privateKey);
+                    await Promise.any(pool.publish(RELAYS, tipEv));
+                } catch (_) {}
+            }
+
+            markWallpaperPurchased(wp.id);
+            renderWallpapers(wallpapers);
+            return true;
+        }
 
         function listingDTag(id) {
             return 'violet-wallpaper-pub-' + id;
@@ -361,6 +592,7 @@
         async function publishPublicListing(entry) {
             if (!isLoggedIn()) return false;
             const id = entry.id || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+            const priceLp = normalizePriceLp(entry.priceLp);
             const content = JSON.stringify({
                 v: 1,
                 type: 'wallpaper-listing',
@@ -371,6 +603,7 @@
                 resolution: entry.resolution || '4K UHD',
                 deviceType: entry.deviceType || 'mobile',
                 animated: !!entry.animated,
+                priceLp,
                 user: entry.user || displayName(),
                 avatar: entry.avatar || currentUserData.avatarUrl || FALLBACK_AVATAR,
                 authorPubkey: currentUserData.pubkey,
@@ -392,6 +625,7 @@
                 }, currentUserData.privateKey);
                 await Promise.any(pool.publish(RELAYS, event));
                 entry.id = id;
+                entry.priceLp = priceLp;
                 entry.eventId = event.id;
                 return true;
             } catch (e) {
@@ -471,6 +705,7 @@
                             resolution: data.resolution || '4K UHD',
                             deviceType: data.deviceType === 'desktop' ? 'desktop' : 'mobile',
                             animated: !!data.animated,
+                            priceLp: normalizePriceLp(data.priceLp),
                             user: data.user || ('@' + String(authorPubkey).slice(0, 8)),
                             avatar: data.avatar || FALLBACK_AVATAR,
                             authorPubkey,
@@ -796,6 +1031,7 @@
         let showAnimated = false; // false = estáticos, true = animados
         let postDeviceType = 'mobile';
         let postAnimated = false;
+        let postPaidMode = false;
         let myModalDeviceType = 'mobile';
         let favModalDeviceType = 'mobile';
         let favorites = [];
@@ -922,6 +1158,8 @@
         window.switchAnimatedMode = switchAnimatedMode;
         window.setPostDeviceType = setPostDeviceType;
         window.setPostAnimated = setPostAnimated;
+        window.setPostPaidMode = setPostPaidMode;
+        window.clampPostLpInput = clampPostLpInput;
         window.switchMyModalDevice = switchMyModalDevice;
         window.switchFavModalDevice = switchFavModalDevice;
         window.filterCategory = filterCategory;
@@ -1017,6 +1255,32 @@
                 btnAnimated.className = 'flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all bg-secondary text-white shadow-md';
                 btnStatic.className = 'flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all glass-card text-gray-700 border border-gray-200';
             }
+        }
+
+        function setPostPaidMode(paid) {
+            postPaidMode = !!paid;
+            const btnFree = document.getElementById('post-price-free');
+            const btnPaid = document.getElementById('post-price-paid');
+            const wrap = document.getElementById('post-lp-input-wrap');
+            if (!postPaidMode) {
+                btnFree.className = 'flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all bg-secondary text-white shadow-md';
+                btnPaid.className = 'flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all glass-card text-gray-700 border border-gray-200';
+                if (wrap) wrap.classList.add('hidden');
+            } else {
+                btnPaid.className = 'flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all bg-secondary text-white shadow-md';
+                btnFree.className = 'flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all glass-card text-gray-700 border border-gray-200';
+                if (wrap) wrap.classList.remove('hidden');
+                clampPostLpInput();
+            }
+        }
+
+        function clampPostLpInput() {
+            const inp = document.getElementById('post-price-lp');
+            if (!inp) return;
+            let n = Math.floor(Number(inp.value) || 0);
+            if (n > MAX_WALLPAPER_LP) n = MAX_WALLPAPER_LP;
+            if (n < 1) n = 1;
+            inp.value = String(n);
         }
 
         function switchMyModalDevice(type) {
@@ -1120,6 +1384,11 @@
             filteredList.forEach((wp, index) => {
                 if (index === insertAt) appendAdCard();
                 const isFav = favorites.includes(String(wp.id)) || favorites.includes(wp.id);
+                const priceLp = normalizePriceLp(wp.priceLp);
+                const unlocked = isWallpaperUnlocked(wp);
+                const priceBadge = priceLp > 0
+                    ? `<span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${unlocked ? 'bg-emerald-500/90' : 'bg-amber-400 text-gray-950'} text-white ml-1">${unlocked ? 'Liberado' : priceLp + ' LP'}</span>`
+                    : '';
                 const card = document.createElement('div');
                 card.className = `group relative rounded-2xl overflow-hidden glass-card ${aspectClass} cursor-pointer shadow-md hover:shadow-xl transition-all duration-300 border border-gray-200`;
                 card.onclick = () => openPreview(wp);
@@ -1135,7 +1404,7 @@
                         </button>
                     </div>
                     <div class="absolute bottom-3 left-3 right-3 text-white">
-                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-secondary/80 backdrop-blur-sm mb-1 inline-block">${wp.resolution} (${wp.deviceType === 'mobile' ? 'Mobile' : 'Desktop'})${animBadge}</span>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-secondary/80 backdrop-blur-sm mb-1 inline-block">${wp.resolution} (${wp.deviceType === 'mobile' ? 'Mobile' : 'Desktop'})${animBadge}${priceBadge}</span>
                         <h4 class="text-sm font-bold truncate">${escapeHtml(wp.title)}</h4>
                         <p class="text-[11px] text-gray-300">${escapeHtml(wp.category)}</p>
                     </div>`;
@@ -1161,6 +1430,7 @@
                 const aspectClass = myModalDeviceType === 'mobile' ? 'aspect-[9/16]' : 'aspect-[16/9]';
                 card.className = `relative rounded-xl overflow-hidden ${aspectClass} glass-card border border-gray-200 group`;
                 const animLabel = wp.animated ? ' · Animado' : '';
+                const priceLabel = normalizePriceLp(wp.priceLp) > 0 ? ` · ${normalizePriceLp(wp.priceLp)} LP` : ' · Grátis';
                 card.innerHTML = `
                     <img src="${wp.url}" class="w-full h-full object-cover">
                     <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
@@ -1171,7 +1441,7 @@
                     </div>
                     <div class="absolute bottom-2 left-2 right-2 text-white">
                         <h5 class="text-xs font-bold truncate">${escapeHtml(wp.title)}</h5>
-                        <span class="text-[10px] text-gray-300">Meu Post (${myModalDeviceType === 'mobile' ? 'Mobile' : 'Desktop'})${animLabel}</span>
+                        <span class="text-[10px] text-gray-300">Meu Post (${myModalDeviceType === 'mobile' ? 'Mobile' : 'Desktop'})${animLabel}${priceLabel}</span>
                     </div>`;
                 grid.appendChild(card);
             });
@@ -1269,6 +1539,13 @@
                 return;
             }
 
+            let priceLp = 0;
+            if (postPaidMode) {
+                clampPostLpInput();
+                priceLp = normalizePriceLp(document.getElementById('post-price-lp')?.value);
+                if (priceLp <= 0) priceLp = 1;
+            }
+
             btn.disabled = true;
             btn.textContent = 'Publicando…';
             setUploadProgress('Preparando…');
@@ -1290,6 +1567,7 @@
                     isMyPost: true,
                     deviceType: postDeviceType,
                     animated: postAnimated,
+                    priceLp,
                     authorPubkey: currentUserData.pubkey,
                     createdAt: Date.now()
                 };
@@ -1306,6 +1584,9 @@
                 tempSelectedImageUrl = '';
                 tempSelectedFile = null;
                 setPostAnimated(false);
+                setPostPaidMode(false);
+                const lpInp = document.getElementById('post-price-lp');
+                if (lpInp) lpInp.value = '300';
                 setUploadProgress('');
                 closeModal('post-modal');
                 showToast('Wallpaper publicado na rede Nostr!');
@@ -1353,14 +1634,17 @@
             document.getElementById('modal-img').src = wp.url;
             document.getElementById('modal-title').innerText = wp.title;
             const animTag = wp.animated ? ' · Animado' : '';
-            document.getElementById('modal-cat-tag').innerText = `${wp.category} • ${wp.resolution} (${wp.deviceType === 'mobile' ? 'Mobile' : 'Desktop'})${animTag}`;
+            const priceLp = normalizePriceLp(wp.priceLp);
+            const priceTag = priceLp > 0 ? ` · ${priceLp} LP` : ' · Grátis';
+            document.getElementById('modal-cat-tag').innerText = `${wp.category} • ${wp.resolution} (${wp.deviceType === 'mobile' ? 'Mobile' : 'Desktop'})${animTag}${priceTag}`;
             document.getElementById('modal-username').innerText = wp.user;
             document.getElementById('modal-user-avatar').src = wp.avatar;
             currentDeviceType = wp.deviceType;
             updateModalAspect();
             isDownloading = false;
             document.getElementById('download-progress-bar').style.width = '0%';
-            document.getElementById('download-text').innerText = 'Baixar';
+            const unlocked = isWallpaperUnlocked(wp);
+            document.getElementById('download-text').innerText = unlocked ? 'Baixar' : `Adquirir e Baixar (${priceLp} LP)`;
             document.getElementById('download-icon').style.display = 'inline-block';
             updateModalFavIcon();
             const modal = document.getElementById('preview-modal');
@@ -1485,6 +1769,22 @@
 
         async function downloadWallpaper() {
             if (isDownloading || !activeWallpaper || !activeWallpaper.url) return;
+            const priceLp = normalizePriceLp(activeWallpaper.priceLp);
+            if (priceLp > 0 && !isWallpaperUnlocked(activeWallpaper)) {
+                isDownloading = true;
+                const downloadText = document.getElementById('download-text');
+                const prevLabel = downloadText.innerText;
+                downloadText.innerText = 'Transferindo LP…';
+                const paid = await transferLpToWallpaperOwner(activeWallpaper);
+                if (!paid) {
+                    downloadText.innerText = prevLabel;
+                    isDownloading = false;
+                    return;
+                }
+                showToast(`${priceLp} LP transferidos para ${activeWallpaper.user}!`);
+                downloadText.innerText = 'Baixar';
+                isDownloading = false;
+            }
             isDownloading = true;
             const progressBar = document.getElementById('download-progress-bar');
             const downloadText = document.getElementById('download-text');
