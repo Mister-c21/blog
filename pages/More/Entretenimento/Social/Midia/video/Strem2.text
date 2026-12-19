@@ -1,0 +1,2702 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LorePlay - Streaming</title>
+    <link rel="icon" type="image/png" href="../Src/FavicoLP.png">
+    <link rel="apple-touch-icon" href="../Src/FavicoLP.png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>tailwind.config={theme:{extend:{colors:{primary:'#ffffff',secondary:'#7c3aed'}}}}</script>
+    <style>
+        .no-scrollbar::-webkit-scrollbar{display:none}
+        .no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}
+        body{background:#fff;color:#1f2937}
+        .hero-banner{aspect-ratio:16/9;max-height:380px;width:100%;background:#111827;border-radius:1rem;position:relative;overflow:hidden;display:flex;align-items:flex-end;padding:1.5rem;cursor:pointer;touch-action:pan-y}
+        .hero-banner img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.75;transition:opacity .5s;pointer-events:none}
+        .hero-banner::after{content:'';position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.85),rgba(0,0,0,.2) 60%,transparent);pointer-events:none}
+        .hero-nav{position:absolute;top:50%;transform:translateY(-50%);z-index:20;width:2.5rem;height:2.5rem;border-radius:9999px;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.2);color:#fff;backdrop-filter:blur(6px);cursor:pointer;transition:.15s}
+        .hero-nav:hover{background:rgba(124,58,237,.85)}
+        .hero-nav.prev{left:.75rem}
+        .hero-nav.next{right:.75rem}
+        .tiktok-tabbar{display:flex;align-items:center;gap:1.5rem;border-bottom:1px solid #e5e7eb;overflow-x:auto}
+        .provider-card{position:relative;flex-shrink:0;padding:.65rem .25rem;background:transparent;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;color:#6b7280;font-weight:700;font-size:.95rem;transition:color .2s,transform .15s;white-space:nowrap}
+        .provider-card::after{content:'';position:absolute;left:50%;bottom:0;width:0;height:3px;border-radius:9999px;background:#7c3aed;transform:translateX(-50%);transition:width .22s ease}
+        .provider-card:hover{color:#111827}
+        .provider-card.active{color:#111827}
+        .provider-card.active::after{width:28px}
+        .content-card{width:100%;cursor:pointer}
+        .content-thumb{aspect-ratio:2/3;border-radius:12px;background:#f3f4f6;overflow:hidden;position:relative;border:1px solid #f3f4f6}
+        .content-thumb img{width:100%;height:100%;object-fit:cover}
+        .carousel-dot{transition:.3s;cursor:pointer}
+        @keyframes shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
+        .skeleton{background:linear-gradient(90deg,#e5e7eb 25%,#f3f4f6 50%,#e5e7eb 75%);background-size:200% 100%;animation:shimmer 1.4s infinite}
+        .skeleton-card .content-thumb{border:none}
+        .skeleton-line{height:10px;border-radius:6px;margin-top:8px}
+        .skeleton-line.short{width:55%}
+        .lp-slot{margin:0;background:#f8fafc;border:1px dashed #e2e8f0;border-radius:16px;min-height:100px;text-align:center;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;color:#64748b;font-size:12px}
+        .lp-slot.is-ready{border-style:solid;border-color:rgba(124,58,237,.25);background:#fff;justify-content:flex-start;text-align:left;color:#0f172a}
+        .lp-slot .lp-slot-body{display:flex;width:100%;min-height:100px;align-items:center;gap:12px;padding:12px 14px;text-decoration:none;color:inherit;box-sizing:border-box}
+        .lp-slot .lp-slot-media{width:88px;height:72px;object-fit:cover;border-radius:10px;flex-shrink:0;background:#e2e8f0}
+        .lp-slot .lp-slot-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+        .lp-slot .lp-slot-tag{font-size:9px;font-weight:800;color:#fff;background:linear-gradient(90deg,#7c3aed,#8b5cf6);padding:2px 7px;border-radius:999px;width:fit-content;letter-spacing:.4px;text-transform:uppercase}
+        .lp-slot .lp-slot-heading{font-size:13px;font-weight:700;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .lp-slot .lp-slot-text{font-size:11px;color:#64748b;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35}
+        #historyModal,#savedModal{align-items:flex-end;justify-content:center;padding:0}
+        #historyModal>div,#savedModal>div{width:100%;max-width:100%;border-radius:1.25rem 1.25rem 0 0;max-height:88vh;margin:0}
+        @media (min-width:640px){#historyModal,#savedModal{align-items:center;padding:1rem}#historyModal>div,#savedModal>div{max-width:28rem;border-radius:1rem;max-height:90vh}}
+        #detailModal{position:fixed;inset:0;z-index:50;background:#0a0a0c}
+        #detailShell{width:100%;height:100%;min-height:100dvh;display:flex;flex-direction:column;background:#0a0a0c;color:#fff;overflow:hidden}
+        #playerStage{position:relative;flex:1 1 auto;min-height:42vh;background:#000;display:flex;align-items:center;justify-content:center;isolation:isolate}
+        #embedPlayerFrame{width:100%;height:100%;border:0;background:#000;display:block}
+        #detailPanel{flex:0 0 auto;max-height:48vh;overflow-y:auto;background:#121214;border-top:1px solid rgba(255,255,255,.08)}
+        #playerStage:fullscreen,#playerStage:-webkit-full-screen{width:100vw;height:100vh;background:#000}
+        #playerStage:fullscreen #embedPlayerFrame,#playerStage:-webkit-full-screen #embedPlayerFrame{width:100%;height:100%}
+        .fs-btn{position:absolute;bottom:1rem;right:1rem;z-index:25;width:2.5rem;height:2.5rem;border-radius:9999px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.15);color:#fff;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(6px)}
+        .fs-btn:hover{background:rgba(124,58,237,.85)}
+        .ep-nav{position:absolute;bottom:4.5rem;z-index:26;min-width:2.75rem;height:2.5rem;padding:0 .85rem;border-radius:9999px;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.2);color:#fff;display:none;align-items:center;justify-content:center;gap:.4rem;backdrop-filter:blur(6px);cursor:pointer;font-size:11px;font-weight:700;transition:.15s}
+        .ep-nav.visible{display:flex}
+        .ep-nav:hover{background:rgba(124,58,237,.9)}
+        .ep-nav.prev{left:.75rem}
+        .ep-nav.next{right:.75rem}
+        #playerStage:fullscreen .ep-nav,#playerStage:-webkit-full-screen .ep-nav{bottom:5.5rem}
+        .scroll-rail{position:relative}
+        .scroll-btn{display:none;position:absolute;top:50%;transform:translateY(-50%);z-index:20;width:2.25rem;height:2.25rem;border-radius:9999px;align-items:center;justify-content:center;background:#fff;border:1px solid #e5e7eb;color:#7c3aed;box-shadow:0 4px 12px rgba(0,0,0,.08);cursor:pointer;transition:.15s}
+        .scroll-btn:hover{background:#7c3aed;color:#fff;border-color:#7c3aed}
+        .scroll-btn.prev{left:0}
+        .scroll-btn.next{right:0}
+        .scroll-btn.dark{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.15);color:#fff}
+        .scroll-btn.dark:hover{background:#7c3aed;border-color:#7c3aed}
+        @keyframes streamPushPulse{0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,.42),0 10px 24px -6px rgba(234,88,12,.45)}50%{box-shadow:0 0 0 6px rgba(245,158,11,0),0 12px 28px -4px rgba(234,88,12,.65)}}
+        #watchFullBtn{position:relative;overflow:hidden;background:linear-gradient(135deg,#f59e0b 0%,#ea580c 55%,#db2777 100%)!important;color:#fff!important;border:1px solid rgba(254,240,138,.55)!important;font-weight:900!important;letter-spacing:.01em;animation:streamPushPulse 2.4s infinite;flex-direction:column;gap:2px!important;padding-top:.55rem!important;padding-bottom:.55rem!important}
+        #watchFullBtn:hover{transform:translateY(-1px);filter:brightness(1.06)}
+        #watchFullBtn .lp-full-top{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:900;line-height:1.15}
+        #watchFullBtn .lp-full-sub{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#fef08a;line-height:1.1}
+        #streamingPlatformsPanel{background:linear-gradient(180deg,rgba(245,158,11,.13),rgba(124,58,237,.12))!important;border:1px solid rgba(251,191,36,.45)!important;box-shadow:0 12px 28px rgba(0,0,0,.4)}
+        .lp-streaming-push-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(245,158,11,.16);border:1px solid rgba(251,191,36,.35);border-radius:10px;padding:8px 10px;font-size:11px;color:#fef3c7;line-height:1.35}
+        .lp-streaming-push-banner strong{color:#fbbf24}
+        .lp-player-warn-overlay{position:absolute;inset:0;z-index:24;background:rgba(10,10,14,.94);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;padding:1rem;overflow-y:auto}
+        .lp-player-warn-overlay.hidden{display:none}
+        .lp-player-warn-card{width:100%;max-width:34rem;background:linear-gradient(180deg,#18181f 0%,#121217 100%);border:1px solid rgba(251,191,36,.45);border-radius:1rem;padding:1.1rem 1.2rem;box-shadow:0 24px 60px rgba(0,0,0,.75);color:#f9fafb;display:flex;flex-direction:column;gap:.75rem}
+        .lp-warn-badge{display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#fbbf24;background:rgba(245,158,11,.16);border:1px solid rgba(251,191,36,.35);padding:3px 9px;border-radius:999px;width:fit-content}
+        .lp-warn-copy{font-size:12px;line-height:1.5;color:#e5e7eb}
+        .lp-warn-copy strong{color:#fff}
+        .lp-warn-bullets{display:flex;flex-direction:column;gap:.45rem;font-size:11.5px;line-height:1.42;color:#d1d5db}
+        .lp-warn-bullet{display:flex;align-items:flex-start;gap:8px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:8px 10px}
+        .lp-warn-bullet i{margin-top:2px;color:#fbbf24;flex-shrink:0}
+        .lp-warn-browsers{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+        .lp-warn-chip{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(124,58,237,.22);border:1px solid rgba(167,139,250,.35);color:#ede9fe}
+        .lp-warn-actions{display:grid;grid-template-columns:1fr;gap:8px;padding-top:2px}
+        @media (min-width:480px){.lp-warn-actions{grid-template-columns:1.25fr 1fr}}
+        .lp-warn-stream-btn{background:linear-gradient(135deg,#f59e0b 0%,#ea580c 55%,#db2777 100%);color:#fff;border:1px solid rgba(254,240,138,.6);border-radius:12px;padding:10px 12px;font-weight:900;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;transition:.15s;box-shadow:0 10px 24px -6px rgba(234,88,12,.55)}
+        .lp-warn-stream-btn:hover{filter:brightness(1.07);transform:translateY(-1px)}
+        .lp-warn-stream-btn span.sub{font-size:9.5px;text-transform:uppercase;letter-spacing:.05em;color:#fef08a;font-weight:800}
+        .lp-warn-proceed-btn{background:rgba(255,255,255,.07);color:#e5e7eb;border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:10px 12px;font-weight:700;font-size:11.5px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;transition:.15s}
+        .lp-warn-proceed-btn:hover{background:rgba(255,255,255,.14);color:#fff}
+        .lp-warn-proceed-btn span.sub{font-size:9.5px;color:#9ca3af;font-weight:600}
+        #legalTermsPopup{position:fixed;inset:0;z-index:90;background:rgba(9,9,13,.86);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;padding:.85rem}
+        #legalTermsPopup.hidden{display:none}
+        .lp-legal-card{width:100%;max-width:44rem;max-height:92dvh;background:#ffffff;color:#111827;border:1px solid #e5e7eb;border-radius:1.25rem;box-shadow:0 28px 80px rgba(0,0,0,.55);display:flex;flex-direction:column;overflow:hidden}
+        .lp-legal-header{padding:1rem 1.25rem;border-bottom:1px solid #e5e7eb;background:linear-gradient(135deg,#f8fafc 0%,#f5f3ff 100%);display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-shrink:0}
+        .lp-legal-body{padding:1.1rem 1.25rem;overflow-y:auto;display:flex;flex-direction:column;gap:.85rem;font-size:12px;line-height:1.58;color:#374151}
+        .lp-legal-clause{background:#f9fafb;border:1px solid #e5e7eb;border-left:4px solid #7c3aed;border-radius:.75rem;padding:.75rem .9rem}
+        .lp-legal-clause h4{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#111827;margin-bottom:.25rem}
+        .lp-legal-shield{background:#fefce8;border:1px solid #fde047;border-left:4px solid #d97706;border-radius:.75rem;padding:.8rem .95rem;color:#1f2937}
+        .lp-legal-shield h4{font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.04em;color:#92400e;margin-bottom:.3rem}
+        .lp-legal-footer{padding:.9rem 1.25rem;border-top:1px solid #e5e7eb;background:#f8fafc;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem;flex-shrink:0}
+        .lp-legal-accept-btn{background:linear-gradient(135deg,#7c3aed 0%,#6d28d9 100%);color:#fff;font-weight:800;font-size:12.5px;padding:.65rem 1.25rem;border-radius:.75rem;border:0;cursor:pointer;display:inline-flex;align-items:center;gap:.45rem;box-shadow:0 8px 20px -4px rgba(124,58,237,.5);transition:.15s}
+        .lp-legal-accept-btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
+        .lp-legal-decline-btn{background:#fff;color:#4b5563;font-weight:700;font-size:12px;padding:.6rem 1rem;border-radius:.75rem;border:1px solid #d1d5db;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;transition:.15s}
+        .lp-legal-decline-btn:hover{background:#f3f4f6;color:#111827}
+        .search-engines-panel{margin-top:1rem;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px}
+        .search-engines-panel h3{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#0f172a}
+        .search-engines-panel .hint{font-size:11px;color:#64748b;line-height:1.35}
+        .search-engines-panel .hint strong{color:#7c3aed}
+        .se-btn{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border-radius:12px;border:1px solid #e2e8f0;background:#f8fafc;font-size:12px;font-weight:600;color:#0f172a;cursor:pointer;transition:.15s;text-align:left}
+        .se-btn:hover{border-color:rgba(124,58,237,.35);background:#f5f3ff;color:#7c3aed}
+        .se-btn i{width:18px;text-align:center;color:#7c3aed}
+        .suggest-card{flex-shrink:0;width:96px;cursor:pointer}
+        .suggest-card .thumb{aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:#1f2937;border:1px solid rgba(255,255,255,.08)}
+        .suggest-card img{width:100%;height:100%;object-fit:cover}
+        .suggest-card p{font-size:10px;margin-top:6px;color:#e5e7eb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .wiki-story-item{flex-shrink:0;width:76px;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer}
+        .wiki-story-ring{width:64px;height:64px;border-radius:9999px;padding:2.5px;background:linear-gradient(135deg,#7c3aed,#ec4899,#f59e0b);display:flex;align-items:center;justify-content:center}
+        .wiki-story-avatar{width:100%;height:100%;border-radius:9999px;overflow:hidden;background:#1f2937;border:2px solid #121214;display:flex;align-items:center;justify-content:center;color:#c4b5fd;font-size:16px;font-weight:800}
+        .wiki-story-avatar img{width:100%;height:100%;object-fit:cover}
+        .wiki-story-name{font-size:10px;color:#e5e7eb;text-align:center;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .wiki-info-list{display:flex;flex-direction:column;gap:8px}
+        .wiki-info-row{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+        .wiki-info-label{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#a78bfa}
+        .wiki-info-value{font-size:12px;color:#f3f4f6;line-height:1.4;word-break:break-word}
+        .wiki-article-card{flex-shrink:0;width:148px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:12px;overflow:hidden;cursor:pointer;transition:.15s;display:flex;flex-direction:column}
+        .wiki-article-card:hover{border-color:rgba(124,58,237,.6);background:rgba(255,255,255,.07)}
+        .wiki-article-thumb{width:100%;height:84px;background:#1f2937;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#9ca3af;font-size:18px}
+        .wiki-article-thumb img{width:100%;height:100%;object-fit:cover}
+        .wiki-article-body{padding:8px 10px;display:flex;flex-direction:column;gap:3px}
+        .wiki-article-title{font-size:11px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .wiki-article-desc{font-size:10px;color:#9ca3af;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3}
+        .wiki-se-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+        .wiki-se-btn{display:flex;align-items:center;gap:8px;width:100%;padding:9px 10px;border-radius:11px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);color:#f3f4f6;font-size:11px;font-weight:600;cursor:pointer;transition:.15s;text-align:left}
+        .wiki-se-btn:hover{border-color:rgba(124,58,237,.65);background:rgba(124,58,237,.2);color:#fff}
+        .wiki-se-btn i{width:14px;text-align:center;color:#c4b5fd}
+        #wikiArticleSubmodal{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.78);backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center;padding:0}
+        #wikiArticleSubmodal.hidden{display:none}
+        @media (min-width:640px){#wikiArticleSubmodal{align-items:center;padding:1.25rem}}
+        .wiki-submodal-card{width:100%;max-width:100%;max-height:88vh;background:#16161a;color:#f3f4f6;border:1px solid rgba(255,255,255,.12);border-radius:1.25rem 1.25rem 0 0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.65)}
+        @media (min-width:640px){.wiki-submodal-card{max-width:42rem;border-radius:1.25rem;max-height:85vh}}
+        .wiki-submodal-body{padding:1rem 1.25rem 1.5rem;overflow-y:auto;display:flex;flex-direction:column;gap:1rem}
+        .wiki-submodal-paragraphs p{font-size:13px;line-height:1.65;color:#e5e7eb;margin-bottom:.85rem}
+        .wiki-submodal-paragraphs p:last-child{margin-bottom:0}
+        @media (min-width:1024px){
+            #detailShell{flex-direction:row;height:100dvh}
+            #playerStage{flex:1 1 0;min-height:100%;min-width:0;height:100%}
+            #detailPanel{flex:0 0 360px;max-height:100%;height:100%;border-top:none;border-left:1px solid rgba(255,255,255,.08)}
+            .scroll-btn{display:flex}
+            .scroll-rail .scroll-track{padding-left:2.5rem;padding-right:2.5rem}
+            .desktop-stream-layout{display:grid;grid-template-columns:1fr 320px;gap:1.75rem;align-items:start}
+            .desktop-stream-main{min-width:0;display:flex;flex-direction:column;gap:1.5rem}
+            .desktop-stream-aside{position:sticky;top:5rem}
+            .desktop-stream-aside .lp-slot{min-height:220px}
+            .desktop-stream-aside .lp-slot.is-ready .lp-slot-body{flex-direction:column;align-items:stretch;padding:0;gap:0;min-height:220px}
+            .desktop-stream-aside .lp-slot .lp-slot-media{width:100%;height:140px;border-radius:16px 16px 0 0}
+            .desktop-stream-aside .lp-slot .lp-slot-meta{padding:12px 14px 14px}
+            body{background:linear-gradient(180deg,#f8fafc 0%,#f3f4f6 100%)}
+            main{max-width:1280px;padding:2rem 2.5rem 3rem!important}
+            .hero-banner{max-height:460px}
+            #contentGrid{grid-template-columns:repeat(5,minmax(0,1fr));gap:1.35rem}
+            .provider-card{font-size:1rem}
+        }
+        @media (min-width:768px){
+            main{padding:1.75rem 2rem 2.5rem!important;max-width:1200px}
+            .hero-banner{max-height:420px;border-radius:1.25rem;padding:2rem}
+            .provider-card{font-size:1rem}
+            #contentGrid{grid-template-columns:repeat(4,minmax(0,1fr));gap:1.25rem}
+        }
+        @media (min-width:1280px){
+            main{max-width:1400px}
+            .desktop-stream-layout{grid-template-columns:1fr 340px;gap:2rem}
+            #contentGrid{grid-template-columns:repeat(6,minmax(0,1fr))}
+            #detailPanel{flex-basis:400px}
+            .hero-banner{max-height:480px}
+        }
+        @media (max-width:1023px) and (orientation:landscape){
+            #detailModal:not(.hidden) #detailShell{flex-direction:row}
+            #detailModal:not(.hidden) #playerStage{min-height:100%;flex:1 1 65%}
+            #detailModal:not(.hidden) #detailPanel{max-height:100%;flex:0 0 35%;border-top:none;border-left:1px solid rgba(255,255,255,.08)}
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-white text-gray-800">
+<header class="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-gray-200">
+    <div class="flex items-center gap-3 px-3 md:px-4 h-14 md:h-16">
+        <a href="../videos.html" class="w-10 h-10 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-700"><i class="fa-solid fa-arrow-left"></i></a>
+        <a href="../Social.html" class="hidden sm:inline font-bold text-lg text-gray-900">Lore<span class="text-secondary">Streaming</span></a>
+        <div class="flex-1 min-w-0 max-w-md mx-auto relative">
+            <div class="flex items-center bg-gray-50 border border-gray-200 rounded-full overflow-hidden focus-within:border-secondary">
+                <input type="search" id="searchInput" placeholder="Pesquisar..." oninput="handleSearchInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();performTmdbOrExternalSearch();}" class="flex-1 bg-transparent px-4 py-1.5 text-sm outline-none">
+                <button type="button" id="clearSearchBtn" onclick="clearSearch()" class="hidden absolute right-10 text-gray-400"><i class="fa-solid fa-xmark"></i></button>
+                <button type="button" class="px-3 py-1.5 bg-gray-100 border-l border-gray-200 text-gray-500" onclick="performTmdbOrExternalSearch()"><i class="fa-solid fa-magnifying-glass"></i></button>
+            </div>
+        </div>
+        <div class="flex items-center gap-1">
+            <div id="quotaRemainingBadge" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-[11px] font-bold text-secondary whitespace-nowrap mr-1" title="Tempo mensal restante para reprodução direta">
+                <i class="fa-regular fa-hourglass-half text-[10px]"></i>
+                <span id="quotaRemainingText">500h 00m</span>
+            </div>
+            <button type="button" id="legalInfoHeaderBtn" onclick="openLegalTermsPopup(false)" class="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-700" title="Informações Legais e Termos de Uso" aria-label="Informações Legais e Termos de Uso"><i class="fa-solid fa-circle-info"></i></button>
+            <button type="button" onclick="openModal('historyModal')" class="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-700" title="Histórico"><i class="fa-regular fa-clock"></i></button>
+            <button type="button" onclick="openModal('savedModal')" class="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-700" title="Salvos"><i class="fa-regular fa-bookmark"></i></button>
+            <div id="userAvatarHeader" class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-secondary overflow-hidden ml-1 border border-gray-200"><i class="fa-solid fa-user"></i></div>
+        </div>
+    </div>
+</header>
+
+<main class="flex-1 p-3 md:p-6 bg-gray-50 max-w-7xl mx-auto w-full">
+    <div class="desktop-stream-layout">
+        <div class="desktop-stream-main space-y-6">
+            <div class="hero-banner shadow-sm" id="heroBanner">
+                <img id="bannerImg" src="./Src/netflix.png" alt="">
+                <button type="button" class="hero-nav prev" onclick="event.stopPropagation();prevSlide()" aria-label="Anterior"><i class="fa-solid fa-chevron-left text-sm"></i></button>
+                <button type="button" class="hero-nav next" onclick="event.stopPropagation();nextSlide()" aria-label="Próximo"><i class="fa-solid fa-chevron-right text-sm"></i></button>
+                <div class="relative z-10 w-full flex items-end justify-between" onclick="event.stopPropagation()">
+                    <div class="max-w-[80%]">
+                        <span class="text-[10px] font-bold text-white bg-secondary px-2 py-0.5 rounded-full uppercase">Destaque</span>
+                        <h2 id="bannerTitle" class="text-xl md:text-2xl font-bold text-white mt-1">LorePlay Streaming</h2>
+                        <p id="bannerDesc" class="text-xs text-gray-300 mt-1 line-clamp-2">Carregando destaques...</p>
+                    </div>
+                    <div class="flex gap-1.5 pb-1" id="carouselDots"></div>
+                </div>
+            </div>
+            <div>
+                <h2 class="text-sm font-bold text-gray-900 uppercase mb-2">Tipos de Conteúdo</h2>
+                <div class="tiktok-tabbar no-scrollbar" id="providerList" role="tablist" aria-label="Tipos de Conteúdo">
+                    <button type="button" role="tab" aria-selected="true" class="provider-card active" onclick="selectProvider(this,'anime')">Anime</button>
+                    <button type="button" role="tab" aria-selected="false" class="provider-card" onclick="selectProvider(this,'dorama')">Dorama</button>
+                    <button type="button" role="tab" aria-selected="false" class="provider-card" onclick="selectProvider(this,'filme')">Filme</button>
+                    <button type="button" role="tab" aria-selected="false" class="provider-card" onclick="selectProvider(this,'serie')">Série</button>
+                </div>
+            </div>
+            <div>
+                <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div class="flex items-center gap-3">
+                        <h2 class="text-sm font-bold text-gray-900 uppercase" id="catalogTitle">Conteúdos · Anime</h2>
+                        <a id="externalAcervoLink" href="https://www.themoviedb.org/tv" target="_blank" rel="noopener" class="text-xs font-semibold text-secondary hover:underline">Ver acervo <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i></a>
+                    </div>
+                    <div class="inline-flex p-1 bg-gray-200/80 rounded-xl">
+                        <button type="button" id="btnSeries" onclick="setCatalogMode('series')" class="px-3 py-1 text-xs font-bold rounded-lg bg-secondary text-white">Conteúdos</button>
+                        <button type="button" id="btnContinue" onclick="setCatalogMode('continue')" class="px-3 py-1 text-xs font-bold rounded-lg text-gray-600">Continuar</button>
+                    </div>
+                </div>
+                <div id="networkStatus" class="text-xs text-gray-400 mb-2 flex items-center gap-2"><i class="fa-solid fa-spinner fa-spin text-secondary"></i><span>Carregando catálogo TMDB...</span></div>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4" id="contentGrid"></div>
+            </div>
+        </div>
+        <aside class="desktop-stream-aside hidden lg:block">
+            <div class="lp-slot" data-lp-slot>Espaço disponível</div>
+            <div class="search-engines-panel" id="searchEnginesPanelDesktop">
+                <h3>Buscar no tipo ativo</h3>
+                <p class="hint">Termo inteligente: <strong id="searchEnginesHintDesktop">Anime · Conteúdos</strong></p>
+                <button type="button" class="se-btn" onclick="openSearchEngine('google')"><i class="fa-brands fa-google"></i> Google</button>
+                <button type="button" class="se-btn" onclick="openSearchEngine('duckduckgo')"><i class="fa-solid fa-duck"></i> DuckDuckGo</button>
+                <button type="button" class="se-btn" onclick="openSearchEngine('bing')"><i class="fa-brands fa-microsoft"></i> Bing</button>
+                <button type="button" class="se-btn" onclick="openSearchEngine('youtube')"><i class="fa-brands fa-youtube"></i> YouTube</button>
+                <button type="button" class="se-btn" onclick="openSearchEngine('startpage')"><i class="fa-solid fa-shield-halved"></i> Startpage</button>
+                <button type="button" class="se-btn" onclick="openSearchEngine('brave')"><i class="fa-brands fa-brave"></i> Brave Search</button>
+            </div>
+        </aside>
+    </div>
+    <div class="pt-6 lg:hidden space-y-4">
+        <div class="lp-slot" data-lp-slot>Espaço disponível</div>
+        <div class="search-engines-panel" id="searchEnginesPanelMobile">
+            <h3>Buscar no tipo ativo</h3>
+            <p class="hint">Termo inteligente: <strong id="searchEnginesHintMobile">Anime · Conteúdos</strong></p>
+            <button type="button" class="se-btn" onclick="openSearchEngine('google')"><i class="fa-brands fa-google"></i> Google</button>
+            <button type="button" class="se-btn" onclick="openSearchEngine('duckduckgo')"><i class="fa-solid fa-duck"></i> DuckDuckGo</button>
+            <button type="button" class="se-btn" onclick="openSearchEngine('bing')"><i class="fa-brands fa-microsoft"></i> Bing</button>
+            <button type="button" class="se-btn" onclick="openSearchEngine('youtube')"><i class="fa-brands fa-youtube"></i> YouTube</button>
+            <button type="button" class="se-btn" onclick="openSearchEngine('startpage')"><i class="fa-solid fa-shield-halved"></i> Startpage</button>
+            <button type="button" class="se-btn" onclick="openSearchEngine('brave')"><i class="fa-brands fa-brave"></i> Brave Search</button>
+        </div>
+    </div>
+</main>
+
+<div id="historyModal" class="hidden fixed inset-0 z-50 flex bg-black/40" onclick="closeModalOnBackdrop(event,'historyModal')">
+    <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:mx-auto mt-auto sm:my-auto max-h-[88vh] flex flex-col shadow-2xl" onclick="event.stopPropagation()">
+        <div class="w-12 h-1 bg-gray-200 rounded-full mx-auto mb-3 sm:hidden shrink-0"></div>
+        <div class="flex justify-between mb-3 border-b pb-3 shrink-0"><h3 class="font-bold"><i class="fa-regular fa-clock text-secondary"></i> Histórico</h3>
+            <button type="button" onclick="closeModal('historyModal')" class="w-8 h-8 rounded-full hover:bg-gray-100"><i class="fa-solid fa-xmark"></i></button></div>
+        <p class="text-[11px] text-gray-400 mb-2 shrink-0">Sincronizado na conta Nostr</p>
+        <div id="historyItemsList" class="space-y-3 overflow-y-auto no-scrollbar flex-1"></div>
+    </div>
+</div>
+
+<div id="savedModal" class="hidden fixed inset-0 z-50 flex bg-black/40" onclick="closeModalOnBackdrop(event,'savedModal')">
+    <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:mx-auto mt-auto sm:my-auto max-h-[88vh] flex flex-col shadow-2xl" onclick="event.stopPropagation()">
+        <div class="w-12 h-1 bg-gray-200 rounded-full mx-auto mb-3 sm:hidden shrink-0"></div>
+        <div class="flex justify-between mb-3 border-b pb-3 shrink-0"><h3 class="font-bold"><i class="fa-regular fa-bookmark text-secondary"></i> Salvos</h3>
+            <button type="button" onclick="closeModal('savedModal')" class="w-8 h-8 rounded-full hover:bg-gray-100"><i class="fa-solid fa-xmark"></i></button></div>
+        <p class="text-[11px] text-gray-400 mb-2 shrink-0">Sincronizado na conta Nostr</p>
+        <div id="savedItemsList" class="space-y-3 overflow-y-auto no-scrollbar flex-1"></div>
+    </div>
+</div>
+
+<div id="detailModal" class="hidden" onclick="closeModalOnBackdrop(event,'detailModal')">
+    <div id="detailShell" onclick="event.stopPropagation()">
+        <div id="playerStage">
+            <iframe id="embedPlayerFrame" allowfullscreen allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="no-referrer-when-downgrade"></iframe>
+            <div id="watchWarningContainer" class="lp-player-warn-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="watchWarningTitle">
+                <div class="lp-player-warn-card">
+                    <div class="flex items-start justify-between gap-2">
+                        <span class="lp-warn-badge"><i class="fa-solid fa-triangle-exclamation"></i> Aviso antes de reproduzir no player</span>
+                        <button type="button" onclick="closeWatchWarningContainer()" class="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer" aria-label="Fechar aviso"><i class="fa-solid fa-xmark text-xs"></i></button>
+                    </div>
+                    <h3 id="watchWarningTitle" class="text-sm sm:text-base font-extrabold text-white leading-snug">O player externo exibe anúncios fora do nosso controle</h3>
+                    <p class="lp-warn-copy">
+                        O play renderiza anúncios muitas vezes inconvenientes. <strong>Nossa plataforma não detém o controle do teor, nem da quantidade dos anúncios e nem das páginas para quais eles redirecionam.</strong> Por isso, indicamos que você use a opção de ir para os streamings oficiais.
+                    </p>
+                    <div class="lp-warn-bullets">
+                        <div class="lp-warn-bullet">
+                            <i class="fa-solid fa-crown"></i>
+                            <div><strong>Melhor qualidade de áudio, resolução e segurança:</strong> use os streamings oficiais para assistir com estabilidade, som e imagem superiores e sem redirecionamentos indesejados.</div>
+                        </div>
+                        <div class="lp-warn-bullet">
+                            <i class="fa-solid fa-shield-halved"></i>
+                            <div>
+                                <div>Se preferir prosseguir com essa escolha por sua conta e risco, use <strong>adblockers</strong> ou acesse esta página usando os navegadores <strong>Brave</strong> ou <strong>Opera</strong> com seus adblockers nativos ativados.</div>
+                                <div class="lp-warn-browsers">
+                                    <span class="lp-warn-chip"><i class="fa-solid fa-shield mr-1"></i>Adblockers</span>
+                                    <span class="lp-warn-chip"><i class="fa-brands fa-brave mr-1"></i>Brave (adblocker nativo)</span>
+                                    <span class="lp-warn-chip"><i class="fa-brands fa-opera mr-1"></i>Opera (adblocker nativo)</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="lp-warn-actions">
+                        <button type="button" onclick="chooseOfficialStreamingFromWarning()" class="lp-warn-stream-btn">
+                            <span><i class="fa-solid fa-tv mr-1"></i> Ir para os Streamings <i class="fa-solid fa-arrow-up-right-from-square text-[10px] ml-0.5"></i></span>
+                            <span class="sub">Recomendado · Áudio, resolução e segurança</span>
+                        </button>
+                        <button type="button" onclick="confirmProceedPlayerAtOwnRisk()" class="lp-warn-proceed-btn">
+                            <span><i class="fa-solid fa-play mr-1"></i> Prosseguir por minha conta e risco</span>
+                            <span class="sub">Abrir player com adblocker ativo</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div id="quotaExhaustedOverlay" class="lp-player-warn-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="quotaExhaustedTitle">
+                <div class="lp-player-warn-card">
+                    <span class="lp-warn-badge"><i class="fa-solid fa-hourglass-end"></i> Limite mensal atingido</span>
+                    <h3 id="quotaExhaustedTitle" class="text-sm sm:text-base font-extrabold text-white">Seu tempo mensal de reprodução direta acabou</h3>
+                    <p id="quotaExhaustedCopy" class="lp-warn-copy">Você utilizou todas as <strong>500 horas</strong> disponíveis neste mês. O play direto será restabelecido no dia <strong>1º do próximo mês</strong>.</p>
+                    <div class="lp-warn-actions">
+                        <button type="button" onclick="chooseOfficialStreamingFromWarning()" class="lp-warn-stream-btn">
+                            <span><i class="fa-solid fa-tv mr-1"></i> Ir para os Streamings <i class="fa-solid fa-arrow-up-right-from-square text-[10px] ml-0.5"></i></span>
+                            <span class="sub">Continuar fora do player direto</span>
+                        </button>
+                        <button type="button" onclick="closeQuotaExhaustedOverlay()" class="lp-warn-proceed-btn">
+                            <span>Fechar aviso</span>
+                            <span class="sub">Explorar ficha e Wikipédia</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div id="mediaLoadingOverlay" class="hidden absolute inset-0 bg-black/70 z-20 flex flex-col items-center justify-center gap-2 pointer-events-none">
+                <i class="fa-solid fa-spinner fa-spin text-secondary text-2xl"></i>
+                <span class="text-xs text-gray-300" id="mediaLoadingText">Carregando TMDB...</span>
+            </div>
+            <button type="button" onclick="closeModal('detailModal')" class="absolute top-4 right-4 w-10 h-10 rounded-full bg-black/50 z-30 text-white border border-white/10"><i class="fa-solid fa-xmark text-xl"></i></button>
+            <div class="absolute top-4 left-4 z-10 text-xs pointer-events-none"><span class="bg-black/40 px-3 py-1.5 rounded-full border border-white/10" id="audioBadge">[Trailer]</span></div>
+            <div class="absolute bottom-4 left-4 z-10 max-w-[70%] pointer-events-none"><h2 id="detailModalTitle" class="text-lg sm:text-2xl lg:text-3xl font-black text-white drop-shadow-lg">Título</h2></div>
+            <button type="button" id="fullscreenBtn" onclick="togglePlayerFullscreen()" class="fs-btn" title="Tela cheia"><i class="fa-solid fa-expand" id="fullscreenIcon"></i></button>
+            <button type="button" class="ep-nav prev" id="episodePrevBtn" onclick="episodePrev()" aria-label="Episódio anterior"><i class="fa-solid fa-angles-left"></i><span>Ep</span></button>
+            <button type="button" class="ep-nav next" id="episodeNextBtn" onclick="episodeNext()" aria-label="Próximo episódio"><span>Ep</span><i class="fa-solid fa-angles-right"></i></button>
+        </div>
+        <div id="detailPanel" class="p-4 sm:p-6 space-y-5 no-scrollbar">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex justify-between flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-xs text-gray-300">
+                    <span id="detailPlatformLabel">Catálogo TMDB · EmbedMovies</span>
+                    <span class="text-secondary"><i class="fa-solid fa-film"></i> EmbedMovies</span>
+                </div>
+            </div>
+            <div class="flex items-center justify-between bg-white/5 border border-white/10 rounded-xl px-4 py-2 text-[11px] text-gray-300">
+                <span><i class="fa-regular fa-hourglass-half text-amber-300 mr-1.5"></i>Tempo restante no mês</span>
+                <strong id="detailQuotaRemainingText" class="text-white font-extrabold">500h 00m</strong>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 items-stretch">
+                <button type="button" id="watchPlayerBtn" onclick="startMainPlayerFromTrailer()" class="bg-secondary hover:opacity-95 text-white font-bold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center gap-2 transition cursor-pointer">
+                    <i class="fa-solid fa-play"></i><span id="watchPlayerBtnText">Assistir</span>
+                </button>
+                <button type="button" id="watchFullBtn" onclick="toggleStreamingPlatformsSelector()" class="rounded-xl transition cursor-pointer">
+                    <span class="lp-full-top"><i class="fa-solid fa-crown"></i><span>Assistir completo</span><i class="fa-solid fa-up-right-from-square text-[10px]"></i></span>
+                    <span class="lp-full-sub">Ir para Plataformas Oficiais</span>
+                </button>
+            </div>
+            <div id="streamingPlatformsPanel" class="hidden rounded-xl p-3 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-extrabold uppercase tracking-wide text-amber-300"><i class="fa-solid fa-tv mr-1"></i> Ir para plataformas de streaming</span>
+                    <button type="button" onclick="toggleStreamingPlatformsSelector(false)" class="text-gray-300 hover:text-white text-xs"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <div class="lp-streaming-push-banner">
+                    <span><i class="fa-solid fa-circle-arrow-right text-amber-300 mr-1"></i> <strong>Catálogo completo fora do player:</strong> abra diretamente no serviço oficial de streaming:</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2" id="streamingPlatformsList"></div>
+            </div>
+            <p id="detailOverviewText" class="text-xs text-gray-400 leading-relaxed hidden"></p>
+            <div class="grid grid-cols-4 gap-2 max-w-lg mx-auto text-center">
+                <button type="button" id="openOnProviderBtn" onclick="openCurrentTitleOnProvider()" class="bg-white/10 hover:bg-white/15 p-3 rounded-2xl flex flex-col items-center gap-1.5 transition">
+                    <i class="fa-solid fa-arrow-up-right-from-square" id="openOnProviderIcon"></i><div class="text-[11px] mt-1" id="openOnProviderText">Abrir</div>
+                </button>
+                <button type="button" onclick="togglePlayerFullscreen()" class="bg-white/10 hover:bg-white/15 p-3 rounded-2xl flex flex-col items-center gap-1.5">
+                    <i class="fa-solid fa-tv"></i><div class="text-[11px] mt-1">Tela cheia</div>
+                </button>
+                <button type="button" id="shareContentBtn" onclick="shareCurrentContent()" class="bg-white/10 hover:bg-white/15 p-3 rounded-2xl flex flex-col items-center gap-1.5 transition">
+                    <i class="fa-solid fa-share-nodes" id="shareContentIcon"></i><div class="text-[11px] mt-1" id="shareContentText">Enviar</div>
+                </button>
+                <button type="button" id="favoriteBtn" onclick="toggleFavorite()" class="bg-white/10 p-3 rounded-2xl flex flex-col items-center gap-1.5">
+                    <i id="favoriteIcon" class="fa-regular fa-star"></i><div class="text-[11px] mt-1" id="favoriteText">Favorito</div>
+                </button>
+            </div>
+            <div class="flex justify-between bg-white/5 border border-white/10 rounded-xl px-4 py-3">
+                <span class="text-sm font-bold uppercase">Idioma</span>
+                <select id="languageSelect" onchange="switchPlaybackAudioMode(this.value)" class="bg-black/40 border border-white/20 rounded-lg px-3 py-1.5 text-sm">
+                    <option value="dublado">Dublado</option><option value="legendado">Legendado</option>
+                </select>
+            </div>
+            <div id="seasonsSection">
+                <h3 class="text-sm font-bold uppercase mb-3">Temporadas</h3>
+                <div class="flex gap-2 overflow-x-auto no-scrollbar border-b border-white/10 pb-1" id="seasonsTabBar"></div>
+            </div>
+            <div id="episodesSection">
+                <div class="flex justify-between mb-3"><h3 class="text-sm font-bold uppercase">Episódios</h3><span id="episodesCountLabel" class="text-xs text-gray-400"></span></div>
+                <div class="scroll-rail">
+                    <button type="button" class="scroll-btn prev dark" onclick="scrollRail('episodesContainer',-1)" aria-label="Episódios anteriores"><i class="fa-solid fa-chevron-left text-sm"></i></button>
+                    <div class="scroll-track">
+                        <div class="flex gap-2.5 overflow-x-auto no-scrollbar" id="episodesContainer"></div>
+                    </div>
+                    <button type="button" class="scroll-btn next dark" onclick="scrollRail('episodesContainer',1)" aria-label="Próximos episódios"><i class="fa-solid fa-chevron-right text-sm"></i></button>
+                </div>
+            </div>
+            <div>
+                <div class="flex justify-between mb-3"><h3 class="text-sm font-bold uppercase">Sugestões</h3></div>
+                <div class="scroll-rail">
+                    <button type="button" class="scroll-btn prev dark" onclick="scrollRail('suggestionsContainer',-1)" aria-label="Sugestões anteriores"><i class="fa-solid fa-chevron-left text-sm"></i></button>
+                    <div class="scroll-track">
+                        <div class="flex gap-3 overflow-x-auto no-scrollbar" id="suggestionsContainer"></div>
+                    </div>
+                    <button type="button" class="scroll-btn next dark" onclick="scrollRail('suggestionsContainer',1)" aria-label="Próximas sugestões"><i class="fa-solid fa-chevron-right text-sm"></i></button>
+                </div>
+            </div>
+            <div class="lp-slot" data-lp-slot>Espaço disponível</div>
+
+            <div id="wikiCastStoriesSection">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-gray-200">Personagens &amp; Elenco · Wikipédia</h3>
+                    <span id="wikiCastStatus" class="text-[10px] text-gray-400"></span>
+                </div>
+                <div class="flex gap-3 overflow-x-auto no-scrollbar pb-1" id="wikiCastStoriesTrack"></div>
+            </div>
+
+            <div id="wikiMetaListSection">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-gray-200 mb-2.5">Ficha Técnica · Wikipédia</h3>
+                <div class="wiki-info-list" id="wikiMetaList"></div>
+            </div>
+
+            <div id="wikiRelatedSection">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-gray-200 mb-2.5">Artigos Semelhantes · Wikipédia</h3>
+                <div class="flex gap-2.5 overflow-x-auto no-scrollbar pb-1" id="wikiRelatedTrack"></div>
+            </div>
+
+            <div id="wikiSmartSearchSection" class="bg-white/5 border border-white/10 rounded-xl p-3 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-gray-200">Busca Inteligente</h3>
+                    <span id="wikiSmartQueryBadge" class="text-[10px] text-purple-300 truncate max-w-[170px]"></span>
+                </div>
+                <div class="wiki-se-grid" id="wikiSmartSearchEngines">
+                    <button type="button" class="wiki-se-btn" onclick="openWikiSmartSearch('wikipedia')"><i class="fa-brands fa-wikipedia-w"></i> Wikipédia</button>
+                    <button type="button" class="wiki-se-btn" onclick="openWikiSmartSearch('google')"><i class="fa-brands fa-google"></i> Google</button>
+                    <button type="button" class="wiki-se-btn" onclick="openWikiSmartSearch('duckduckgo')"><i class="fa-solid fa-duck"></i> DuckDuckGo</button>
+                    <button type="button" class="wiki-se-btn" onclick="openWikiSmartSearch('bing')"><i class="fa-brands fa-microsoft"></i> Bing</button>
+                    <button type="button" class="wiki-se-btn" onclick="openWikiSmartSearch('youtube')"><i class="fa-brands fa-youtube"></i> YouTube</button>
+                    <button type="button" class="wiki-se-btn" onclick="openWikiSmartSearch('brave')"><i class="fa-brands fa-brave"></i> Brave Search</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="wikiArticleSubmodal" class="hidden" onclick="closeWikiArticleSubmodalOnBackdrop(event)">
+    <div class="wiki-submodal-card" onclick="event.stopPropagation()">
+        <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-white/10 bg-white/[0.03] shrink-0">
+            <div class="min-w-0">
+                <span id="wikiSubmodalBadge" class="text-[10px] font-bold uppercase tracking-wider text-purple-300 block">Artigo · Wikipédia</span>
+                <h3 id="wikiSubmodalTitle" class="text-base sm:text-lg font-extrabold text-white truncate">Carregando artigo...</h3>
+            </div>
+            <button type="button" onclick="closeWikiArticleSubmodal()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer" aria-label="Fechar submodal">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        <div class="wiki-submodal-body no-scrollbar" id="wikiSubmodalContent">
+            <div class="flex items-center gap-2 text-xs text-gray-400 py-8 justify-center">
+                <i class="fa-solid fa-spinner fa-spin text-secondary"></i>
+                <span>Carregando conteúdo do artigo na Wikipédia...</span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="legalTermsPopup" class="hidden" role="dialog" aria-modal="true" aria-labelledby="legalTermsTitle">
+    <div class="lp-legal-card" onclick="event.stopPropagation()">
+        <div class="lp-legal-header">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-secondary/15 text-secondary flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-scale-balanced text-sm"></i>
+                </div>
+                <div class="min-w-0">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-secondary block">Aviso Legal &amp; Termos de Uso · LoreSpace / LorePlay</span>
+                    <h2 id="legalTermsTitle" class="text-sm sm:text-base font-black text-gray-900 truncate">Declaração Formal de Ciência, Isenção de Responsabilidade e Condições de Acesso</h2>
+                </div>
+            </div>
+            <button type="button" id="legalCloseBtn" onclick="closeLegalTermsPopup()" class="hidden w-8 h-8 rounded-full hover:bg-gray-200/80 text-gray-600 hover:text-gray-900 flex items-center justify-center shrink-0 cursor-pointer" aria-label="Fechar informações legais">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        <div class="lp-legal-body no-scrollbar">
+            <p class="text-xs text-gray-700 font-medium">
+                Leia atentamente este instrumento de <strong>Informação Legal e Termos de Uso</strong>. O acesso, a navegação, a consulta ou a utilização desta página e de seus recursos — por qualquer meio, dispositivo, protocolo ou rede — dependem da manifestação expressa de concordância mediante clique no botão <strong>"Eu aceito"</strong>, ficando tal aceite registrado na conta do usuário na rede.
+            </p>
+            <div class="lp-legal-clause">
+                <h4>1. Natureza Estritamente Informativa e de Agregação — Ausência de Armazenamento Próprio</h4>
+                <p>
+                    Esta plataforma atua <strong>exclusivamente como agregador de informações catalográficas e indexação de referências disponíveis na web</strong>. A plataforma <strong>não hospeda, não armazena, não faz upload, não codifica, não transmite em servidor próprio, não distribui e não possui em seus sistemas nenhum arquivo audiovisual, cinematográfico, televisivo ou fonográfico</strong> referente às obras listadas. Dados como capas, pôsteres, títulos, sinopses, fichas, trailers e metadados são obtidos de forma dinâmica e automatizada por meio de <strong>APIs públicas ou de terceiros</strong> (como o catálogo TMDB e fontes enciclopédicas abertas).
+                </p>
+            </div>
+            <div class="lp-legal-clause">
+                <h4>2. Player de Terceiros (EmbedMovies / Agregadores Externos) e Redirecionamento a Plataformas Oficiais</h4>
+                <p>
+                    Eventuais recursos de reprodução incorporados ou referenciados na interface decorrem da integração técnica com <strong>sistemas externos de agregação de links da web, tais como o EmbedMovies</strong>, cuja disponibilidade, funcionamento, parâmetros, anúncios e origens técnicas pertencem integralmente a provedores independentes fora do domínio e da gestão desta plataforma. Ademais, esta aplicação busca ativamente <strong>redirecionar o fluxo de visitantes para as páginas e serviços oficiais</strong> detentores de licenciamento, onde o usuário pode acessar as obras em canais legítimos.
+                </p>
+            </div>
+            <div class="lp-legal-clause">
+                <h4>3. Direitos Autorais e Propriedade Intelectual</h4>
+                <p>
+                    <strong>Todos os direitos autorais, marcas registradas, logotipos, imagens promocionais, trailers, trilhas, personagens e demais direitos de propriedade intelectual pertencem única e exclusivamente aos seus respectivos detentores legais, estúdios, emissoras, distribuidoras e licenciantes.</strong> A exibição de metadados, links de busca ou embeds de terceiros não implica associação, patrocínio, endosso, licença ou cessão de direitos por parte dos titulares originais nem desta plataforma.
+                </p>
+            </div>
+            <div class="lp-legal-shield">
+                <h4>4. Responsabilidade Exclusiva do Usuário e Isenção Total da LoreSpace e de seu Criador</h4>
+                <p>
+                    <strong>Todo e qualquer uso indevido, ilícito, não autorizado ou contrário à legislação vigente recai única e exclusivamente sobre o usuário</strong>, que responde civil, administrativa e penalmente por seus atos, consultas, cliques, downloads ou acessos realizados a partir de sua conexão ou conta. <strong>Ao continuar a usar ou acessar esta plataforma, seja por qualquer meio, o usuário declara para todos os meios e fins legais estar plenamente ciente e de acordo de que todo e qualquer trâmite legal, intimação, notificação, reclamação, autuação, demanda judicial ou extrajudicial, ônus ou responsabilização recai estritamente sobre o próprio usuário, isentando e eximindo integral, irrevogável e totalmente a LoreSpace e seu criador (pessoa física ou jurídica responsável pelo desenvolvimento ou disponibilização do código/interface) de todo e qualquer trâmite legal, obrigação ou responsabilidade</strong>, presente ou futura, direta ou indireta, decorrente do uso da plataforma ou de serviços e agregadores externos integrados.
+                </p>
+            </div>
+            <div id="legalAcceptanceStatusBox" class="bg-violet-50 border border-violet-200 rounded-xl px-3.5 py-2.5 text-[11px] text-violet-950 flex items-center justify-between gap-2">
+                <span id="legalAcceptanceStatusText"><i class="fa-solid fa-file-signature text-secondary mr-1"></i> Aguardando aceite expresso do usuário para liberação do acesso e registro na conta da rede.</span>
+                <span id="legalAcceptanceTimestampBadge" class="font-bold text-secondary shrink-0"></span>
+            </div>
+        </div>
+        <div class="lp-legal-footer">
+            <button type="button" id="legalDeclineBtn" onclick="declineLegalTerms()" class="lp-legal-decline-btn">
+                <i class="fa-solid fa-ban"></i><span>Não aceito e sair</span>
+            </button>
+            <button type="button" id="legalAcceptBtn" onclick="acceptLegalTermsAndUnlock()" class="lp-legal-accept-btn">
+                <i class="fa-solid fa-check-circle"></i><span>Eu aceito</span>
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+const DEFAULT_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJkZWQwMDIzZmIxYmVmNDIwMTFmZWJhZGEwZjA5ZTc2MCIsIm5iZiI6MTc5Njg5ODY1My4yMTgsInN1YiI6IjZiMWE3ZjVkMGI2YmYyMzg1ODM1NzM4NyIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.rLdvsdcrNhk1pQj7DsXkrgT3_ZFlfRreZeLXWV6gzoQ';
+const TMDB_READ_TOKEN = DEFAULT_TOKEN;
+const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
+const TMDB_LANGUAGE = 'pt-BR';
+const EMBED_BASE = 'https://myembed.biz';
+const LEGAL_TERMS_VERSION = 'lorespace-legal-terms-v1';
+
+// --- SISTEMA DE CACHE DAS APIS (TMDB & WIKIPEDIA) ---
+const LP_API_CACHE_PREFIX = 'lp_api_cache_v1:';
+const LP_API_CACHE_TTL = {
+    catalog: 30 * 60 * 1000,
+    details: 6 * 60 * 60 * 1000,
+    wiki: 12 * 60 * 60 * 1000
+};
+const _lpMemoryCache = new Map();
+const _lpInflightRequests = new Map();
+
+function getApiCacheTtl(bucket){
+    return LP_API_CACHE_TTL[bucket] || (30 * 60 * 1000);
+}
+
+function readApiCache(key){
+    const now = Date.now();
+    const mem = _lpMemoryCache.get(key);
+    if(mem){
+        if(mem.expiresAt > now) return mem.value;
+        _lpMemoryCache.delete(key);
+    }
+    try{
+        const raw = localStorage.getItem(LP_API_CACHE_PREFIX + key);
+        if(!raw) return null;
+        const parsed = JSON.parse(raw);
+        if(!parsed || typeof parsed.expiresAt !== 'number' || parsed.expiresAt <= now){
+            localStorage.removeItem(LP_API_CACHE_PREFIX + key);
+            return null;
+        }
+        _lpMemoryCache.set(key, parsed);
+        return parsed.value;
+    }catch(_){
+        return null;
+    }
+}
+
+function writeApiCache(key, value, ttlMs){
+    const entry = {
+        value,
+        expiresAt: Date.now() + Math.max(1000, Number(ttlMs) || (30 * 60 * 1000))
+    };
+    _lpMemoryCache.set(key, entry);
+    try{
+        localStorage.setItem(LP_API_CACHE_PREFIX + key, JSON.stringify(entry));
+    }catch(_){
+        try{
+            const now = Date.now();
+            const cacheKeys = [];
+            for(let i = 0; i < localStorage.length; i++){
+                const k = localStorage.key(i);
+                if(k && k.startsWith(LP_API_CACHE_PREFIX)) cacheKeys.push(k);
+            }
+            for(const k of cacheKeys){
+                try{
+                    const item = JSON.parse(localStorage.getItem(k) || 'null');
+                    if(!item || item.expiresAt <= now) localStorage.removeItem(k);
+                }catch(_){
+                    localStorage.removeItem(k);
+                }
+            }
+            localStorage.setItem(LP_API_CACHE_PREFIX + key, JSON.stringify(entry));
+        }catch(__){}
+    }
+}
+
+async function cachedFetchJson(cacheKey, bucket, fetcherFn){
+    const cached = readApiCache(cacheKey);
+    if(cached !== null && cached !== undefined) return cached;
+
+    if(_lpInflightRequests.has(cacheKey)){
+        return _lpInflightRequests.get(cacheKey);
+    }
+
+    const promise = (async()=>{
+        try{
+            const data = await fetcherFn();
+            if(data !== null && data !== undefined){
+                writeApiCache(cacheKey, data, getApiCacheTtl(bucket));
+            }
+            return data;
+        }finally{
+            _lpInflightRequests.delete(cacheKey);
+        }
+    })();
+
+    _lpInflightRequests.set(cacheKey, promise);
+    return promise;
+}
+// --- FIM DO SISTEMA DE CACHE DAS APIS ---
+
+const STREAMING_PLATFORMS = [
+    { name: 'Netflix', url: q => `https://www.netflix.com/search?q=${encodeURIComponent(q)}` },
+    { name: 'Prime Video', url: q => `https://www.primevideo.com/search/ref=atv_nb_sr?phrase=${encodeURIComponent(q)}` },
+    { name: 'Disney+', url: q => `https://www.disneyplus.com/search?q=${encodeURIComponent(q)}` },
+    { name: 'Crunchyroll', url: q => `https://www.crunchyroll.com/pt-br/search?q=${encodeURIComponent(q)}` },
+    { name: 'Max', url: q => `https://play.max.com/search?q=${encodeURIComponent(q)}` },
+    { name: 'Globoplay', url: q => `https://globoplay.globo.com/busca/?q=${encodeURIComponent(q)}` },
+    { name: 'Apple TV+', url: q => `https://tv.apple.com/search?term=${encodeURIComponent(q)}` }
+];
+
+const SRC_FALLBACK_SLIDES=[
+    {img:'./Src/crunchyroll.png',title:'Anime',desc:'Animes em destaque no LorePlay'},
+    {img:'./Src/netflix.png',title:'Dorama',desc:'Doramas em destaque no LorePlay'},
+    {img:'./Src/prime.png',title:'Filme',desc:'Filmes em destaque no LorePlay'}
+];
+
+let currentUserData={pubkey:'',privateKeyHex:null,nickname:'',avatarUrl:''};
+function loadSessionFromNostr(){try{const s=localStorage.getItem('nostr_session');if(!s)return;const p=JSON.parse(s);if(!p.privateKeyHex||!p.pubkey)return;currentUserData.privateKeyHex=String(p.privateKeyHex).toLowerCase().replace(/^0x/,'');currentUserData.pubkey=p.pubkey;currentUserData.nickname=p.nickname||'';currentUserData.avatarUrl=p.avatarUrl||''}catch(e){console.error(e)}}
+function isUserLoggedIn(){return !!(currentUserData.privateKeyHex&&currentUserData.pubkey)}
+function getMyUsername(){if(currentUserData.nickname)return currentUserData.nickname.startsWith('@')?currentUserData.nickname:'@'+currentUserData.nickname;if(currentUserData.pubkey)return '@'+currentUserData.pubkey.slice(0,10)+'…';return '@você'}
+function loadSessionAvatar(){const el=document.getElementById('userAvatarHeader');if(!el)return;if(currentUserData.avatarUrl){el.innerHTML=`<img src="${String(currentUserData.avatarUrl).replace(/"/g,'&quot;')}" class="w-full h-full object-cover" alt="">`;el.title=getMyUsername()}else if(isUserLoggedIn())el.title=getMyUsername()}
+
+let currentDetailTitle='',currentDetailImg='',currentItemFullData=null,activePlaybackAudioMode='dublado',activeSeason=1,activeEpisodeKey=null;
+let isShowingTrailer=true,currentTrailerUrl='';
+let savedTitles=[],historyTitles=[],legalAcceptanceRecord=null;
+let progressMap={};
+let currentSeasonsData={};
+let currentProvider='anime',currentMediaType='series',catalogMode='series',searchQuery='';
+let catalogLoading=true;
+let slides=[...SRC_FALLBACK_SLIDES],currentSlide=0,slideInterval=null;
+window.__lpMediaIndex=window.__lpMediaIndex||Object.create(null);
+window.__lpOpeningShared=false;
+let catalogPage=1;
+const ITEMS_PER_PAGE=28;
+let _searchDebounce=null;
+let _wikiFetchSeq=0;
+let _wikiSubmodalSeq=0;
+let _activeWikiLang='pt';
+window.__lpWikiStoryItems=window.__lpWikiStoryItems||[];
+window.__lpWikiRelatedItems=window.__lpWikiRelatedItems||[];
+
+// --- COTA MENSAL (500H + 100H BÔNUS 1º MÊS + CONTADOR + RESET DIA 1º) ---
+const MONTHLY_QUOTA_SECONDS = 500 * 3600;
+const BONUS_QUOTA_SECONDS = 100 * 3600;
+const QUOTA_STORAGE_PREFIX = 'lp_monthly_quota_v1:';
+const FIRST_SEEN_STORAGE_PREFIX = 'lp_quota_first_seen_v1:';
+let _quotaTickInterval = null;
+let _quotaNotifiedCycle = '';
+
+function getCurrentMonthCycleKey(date = new Date()){
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+}
+
+function getNextMonthFirstDayLabel(date = new Date()){
+    const nextFirst = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+    return nextFirst.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function getQuotaOwnerKey(){
+    const pk = (currentUserData && currentUserData.pubkey) ? String(currentUserData.pubkey).trim().toLowerCase() : '';
+    return pk || 'guest';
+}
+
+function getFirstSeenStorageKey(owner = getQuotaOwnerKey()){
+    return FIRST_SEEN_STORAGE_PREFIX + owner;
+}
+
+function ensureFirstSeenRecord(cycle = getCurrentMonthCycleKey()){
+    const owner = getQuotaOwnerKey();
+    const key = getFirstSeenStorageKey(owner);
+    try{
+        const raw = localStorage.getItem(key);
+        if(raw){
+            const parsed = JSON.parse(raw);
+            if(parsed && typeof parsed.firstSeenCycle === 'string' && /^\d{4}-\d{2}$/.test(parsed.firstSeenCycle)){
+                return parsed;
+            }
+        }
+    }catch(_){}
+    const record = { firstSeenCycle: cycle, firstSeenAt: Date.now(), bonusSeconds: BONUS_QUOTA_SECONDS };
+    try{ localStorage.setItem(key, JSON.stringify(record)); }catch(_){}
+    return record;
+}
+
+function getMonthlyQuotaLimitSeconds(cycle = getCurrentMonthCycleKey()){
+    const firstSeen = ensureFirstSeenRecord(cycle);
+    const hasFirstMonthBonus = firstSeen.firstSeenCycle === cycle;
+    return MONTHLY_QUOTA_SECONDS + (hasFirstMonthBonus ? BONUS_QUOTA_SECONDS : 0);
+}
+
+function getQuotaStorageKey(){
+    return QUOTA_STORAGE_PREFIX + getQuotaOwnerKey();
+}
+
+function loadMonthlyQuotaState(){
+    const cycle = getCurrentMonthCycleKey();
+    const limitSeconds = getMonthlyQuotaLimitSeconds(cycle);
+    const fallback = { cycle, usedSeconds: 0, limitSeconds, updatedAt: Date.now() };
+    try{
+        const raw = localStorage.getItem(getQuotaStorageKey());
+        if(!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        if(!parsed || parsed.cycle !== cycle) return fallback;
+        const used = Math.max(0, Math.min(limitSeconds, Number(parsed.usedSeconds) || 0));
+        return { cycle, usedSeconds: used, limitSeconds, updatedAt: parsed.updatedAt || Date.now() };
+    }catch(_){
+        return fallback;
+    }
+}
+
+function saveMonthlyQuotaState(state){
+    try{ localStorage.setItem(getQuotaStorageKey(), JSON.stringify(state)); }catch(_){}
+}
+
+function getRemainingQuotaSeconds(){
+    const st = loadMonthlyQuotaState();
+    return Math.max(0, st.limitSeconds - st.usedSeconds);
+}
+
+function formatRemainingQuotaClock(seconds){
+    const safe = Math.max(0, Math.floor(Number(seconds) || 0));
+    const hours = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    return `${hours}h ${String(mins).padStart(2, '0')}m`;
+}
+
+function updateQuotaCounterUI(){
+    const st = loadMonthlyQuotaState();
+    const remaining = Math.max(0, st.limitSeconds - st.usedSeconds);
+    const clock = formatRemainingQuotaClock(remaining);
+    const isFirstMonth = st.limitSeconds > MONTHLY_QUOTA_SECONDS;
+
+    const headerText = document.getElementById('quotaRemainingText');
+    const headerBadge = document.getElementById('quotaRemainingBadge');
+    if(headerText) headerText.textContent = isFirstMonth ? `${clock} (bônus)` : clock;
+    if(headerBadge){
+        headerBadge.classList.toggle('border-red-300', remaining === 0);
+        headerBadge.classList.toggle('bg-red-50', remaining === 0);
+        headerBadge.classList.toggle('text-red-600', remaining === 0);
+    }
+
+    const detailText = document.getElementById('detailQuotaRemainingText');
+    if(detailText){
+        detailText.textContent = isFirstMonth ? `${clock} · inclui 100h bônus` : clock;
+        detailText.classList.toggle('text-red-400', remaining === 0);
+        detailText.classList.toggle('text-white', remaining > 0);
+    }
+}
+
+function showQuotaExhaustedNotice(forceToast = false){
+    const st = loadMonthlyQuotaState();
+    const totalHours = Math.round(st.limitSeconds / 3600);
+    const resetDateStr = getNextMonthFirstDayLabel();
+    const copyEl = document.getElementById('quotaExhaustedCopy');
+    if(copyEl){
+        copyEl.innerHTML = `Você utilizou todas as <strong>${totalHours} horas</strong> disponíveis no ciclo <strong>${st.cycle}</strong>. O play direto será restabelecido em <strong>${resetDateStr}</strong>.`;
+    }
+    document.getElementById('quotaExhaustedOverlay')?.classList.remove('hidden');
+
+    if(forceToast && _quotaNotifiedCycle !== st.cycle){
+        _quotaNotifiedCycle = st.cycle;
+        if('Notification' in window && Notification.permission === 'granted'){
+            try{
+                new Notification(`LorePlay · Limite de ${totalHours}h atingido`, {
+                    body: `Seu tempo mensal acabou. O play direto volta em ${resetDateStr}.`
+                });
+            }catch(_){}
+        }
+    }
+}
+
+function closeQuotaExhaustedOverlay(){
+    document.getElementById('quotaExhaustedOverlay')?.classList.add('hidden');
+}
+
+function enforceMonthlyQuotaOrBlock(){
+    updateQuotaCounterUI();
+    if(getRemainingQuotaSeconds() > 0){
+        closeQuotaExhaustedOverlay();
+        return true;
+    }
+    const iframe = document.getElementById('embedPlayerFrame');
+    if(iframe) iframe.removeAttribute('src');
+    isShowingTrailer = true;
+    updateWatchButtonLabel();
+    updateEpisodeNavVisibility();
+    showQuotaExhaustedNotice(true);
+    return false;
+}
+
+function startMonthlyQuotaMeter(){
+    updateQuotaCounterUI();
+    if(_quotaTickInterval) return;
+    _quotaTickInterval = setInterval(() => {
+        const detailOpen = !document.getElementById('detailModal')?.classList.contains('hidden');
+        if(!detailOpen || isShowingTrailer || document.hidden){
+            updateQuotaCounterUI();
+            return;
+        }
+        const state = loadMonthlyQuotaState();
+        if(state.usedSeconds >= state.limitSeconds){
+            enforceMonthlyQuotaOrBlock();
+            return;
+        }
+        state.usedSeconds = Math.min(state.limitSeconds, state.usedSeconds + 1);
+        state.updatedAt = Date.now();
+        saveMonthlyQuotaState(state);
+        updateQuotaCounterUI();
+        if(state.usedSeconds >= state.limitSeconds){
+            enforceMonthlyQuotaOrBlock();
+        }
+    }, 1000);
+}
+// --- FIM DO CONTROLE DE COTA MENSAL ---
+
+function isLegalTermsAccepted(){
+    return !!(legalAcceptanceRecord && legalAcceptanceRecord.accepted === true && legalAcceptanceRecord.version === LEGAL_TERMS_VERSION);
+}
+
+function updateLegalTermsUI(){
+    const popup=document.getElementById('legalTermsPopup');
+    const closeBtn=document.getElementById('legalCloseBtn');
+    const statusText=document.getElementById('legalAcceptanceStatusText');
+    const statusBadge=document.getElementById('legalAcceptanceTimestampBadge');
+    const accepted=isLegalTermsAccepted();
+
+    if(closeBtn){
+        closeBtn.classList.toggle('hidden',!accepted);
+    }
+    if(statusText){
+        if(accepted){
+            const actor=legalAcceptanceRecord.pubkey?` (${String(legalAcceptanceRecord.pubkey).slice(0,10)}…)`:'';
+            statusText.innerHTML=`<i class="fa-solid fa-shield-check text-emerald-600 mr-1"></i> Aceite registrado na conta da rede${actor} para a versão <strong>${LEGAL_TERMS_VERSION}</strong>.`;
+        }else{
+            statusText.innerHTML=`<i class="fa-solid fa-lock text-amber-600 mr-1"></i> Acesso bloqueado até o clique em <strong>"Eu aceito"</strong> (registrado na conta da rede).`;
+        }
+    }
+    if(statusBadge){
+        if(accepted&&legalAcceptanceRecord.acceptedAt){
+            try{
+                statusBadge.textContent=new Date(legalAcceptanceRecord.acceptedAt).toLocaleString('pt-BR');
+            }catch(_){
+                statusBadge.textContent='Aceito';
+            }
+        }else{
+            statusBadge.textContent='Pendente';
+        }
+    }
+    if(!accepted&&popup){
+        popup.classList.remove('hidden');
+        document.body.style.overflow='hidden';
+    }
+}
+
+function openLegalTermsPopup(requireAcceptance=false){
+    const popup=document.getElementById('legalTermsPopup');
+    if(!popup)return;
+    const accepted=isLegalTermsAccepted();
+    const closeBtn=document.getElementById('legalCloseBtn');
+    if(closeBtn){
+        closeBtn.classList.toggle('hidden',!accepted||Boolean(requireAcceptance));
+    }
+    popup.classList.remove('hidden');
+    document.body.style.overflow='hidden';
+}
+
+function closeLegalTermsPopup(){
+    if(!isLegalTermsAccepted()){
+        openLegalTermsPopup(true);
+        return;
+    }
+    document.getElementById('legalTermsPopup')?.classList.add('hidden');
+    if(document.getElementById('detailModal')?.classList.contains('hidden')){
+        document.body.style.overflow='';
+    }
+}
+
+function declineLegalTerms(){
+    alert('Para acessar esta página, é obrigatório clicar em "Eu aceito" e registrar o aceite na conta da rede.');
+    if(window.history.length>1){
+        window.history.back();
+    }else{
+        window.location.href='../Social.html';
+    }
+}
+
+async function acceptLegalTermsAndUnlock(){
+    const btn=document.getElementById('legalAcceptBtn');
+    const prevHtml=btn?btn.innerHTML:'';
+    if(btn){
+        btn.disabled=true;
+        btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i><span>Registrando aceite...</span>';
+    }
+    const record={
+        accepted:true,
+        version:LEGAL_TERMS_VERSION,
+        acceptedAt:Date.now(),
+        pubkey:currentUserData.pubkey||null,
+        exemptEntity:'LoreSpace and Creator'
+    };
+    legalAcceptanceRecord=record;
+    try{
+        if(window.syncUserMetaToNetwork){
+            await window.syncUserMetaToNetwork({
+                saved:savedTitles,
+                history:historyTitles,
+                progress:Object.values(progressMap),
+                legalTerms:record
+            });
+        }
+    }catch(e){
+        console.warn('Falha ao sincronizar aceite na rede:',e);
+    }finally{
+        if(btn){
+            btn.disabled=false;
+            btn.innerHTML=prevHtml||'<i class="fa-solid fa-check-circle"></i><span>Eu aceito</span>';
+        }
+    }
+    updateLegalTermsUI();
+    document.getElementById('legalTermsPopup')?.classList.add('hidden');
+    if(document.getElementById('detailModal')?.classList.contains('hidden')){
+        document.body.style.overflow='';
+    }
+}
+
+function enforceLegalGate(){
+    if(!isLegalTermsAccepted()){
+        openLegalTermsPopup(true);
+        return false;
+    }
+    return true;
+}
+
+const providerData={
+    anime:{name:'Anime',mediaKind:'tv',url:'https://www.themoviedb.org/tv',searchUrl:q=>`https://www.themoviedb.org/search/tv?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false},
+    dorama:{name:'Dorama',mediaKind:'tv',url:'https://www.themoviedb.org/tv',searchUrl:q=>`https://www.themoviedb.org/search/tv?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false},
+    filme:{name:'Filme',mediaKind:'movie',url:'https://www.themoviedb.org/movie',searchUrl:q=>`https://www.themoviedb.org/search/movie?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false},
+    serie:{name:'Série',mediaKind:'tv',url:'https://www.themoviedb.org/tv',searchUrl:q=>`https://www.themoviedb.org/search/tv?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false}
+};
+function isAvailableProvider(key){return !!(key&&providerData[key])}
+
+function getTmdbToken(){
+    try{
+        const saved=(localStorage.getItem('tmdb_token')||'').trim();
+        if(saved)return saved;
+    }catch(_){}
+    return String(TMDB_READ_TOKEN||DEFAULT_TOKEN||'').trim();
+}
+
+function getAuthConfig(){
+    const token=getTmdbToken();
+    if(!token){
+        throw new Error('Informe seu Bearer Token ou API Key do TMDB.');
+    }
+    const looksLikeBearer=token.includes('.')||token.length>60;
+    return{
+        headers:looksLikeBearer
+            ?{Authorization:`Bearer ${token}`,accept:'application/json'}
+            :{accept:'application/json'},
+        apiKeyParam:looksLikeBearer?'':`&api_key=${encodeURIComponent(token)}`
+    };
+}
+
+function buildTmdbQueryString(params={}){
+    const parts=[];
+    Object.entries(params).forEach(([k,v])=>{
+        if(v!==undefined&&v!==null&&v!==''){
+            parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+        }
+    });
+    return parts.join('&');
+}
+
+async function tmdbFetch(endpoint,params={},cacheBucket='catalog'){
+    const extraQuery=typeof params==='string'
+        ?(params.startsWith('&')?params:(params?`&${params}`:''))
+        :(()=>{
+            const qs=buildTmdbQueryString(params);
+            return qs?`&${qs}`:'';
+        })();
+    const separator=endpoint.includes('?')?'&':'?';
+    const relativeKey=`tmdb:${endpoint}${separator}language=${TMDB_LANGUAGE}${extraQuery}`;
+
+    return cachedFetchJson(relativeKey,cacheBucket,async()=>{
+        const {headers,apiKeyParam}=getAuthConfig();
+        const url=`${TMDB_BASE}${endpoint}${separator}language=${encodeURIComponent(TMDB_LANGUAGE)}${extraQuery}${apiKeyParam}`;
+        const response=await fetch(url,{method:'GET',headers});
+        if(!response.ok){
+            const errData=await response.json().catch(()=>({}));
+            throw new Error(errData.status_message||errData.message||`Erro HTTP ${response.status}`);
+        }
+        return response.json();
+    });
+}
+
+function getTodayIsoDate(){
+    const now=new Date();
+    const y=now.getFullYear();
+    const m=String(now.getMonth()+1).padStart(2,'0');
+    const d=String(now.getDate()).padStart(2,'0');
+    return `${y}-${m}-${d}`;
+}
+
+function isTmdbItemReleased(raw,forcedType){
+    if(!raw)return false;
+    const mediaType=forcedType||(raw.media_type==='movie'?'movies':'series');
+    const isMovie=mediaType==='movies';
+    const dateStr=String((isMovie?raw.release_date:raw.first_air_date)||'').trim();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(dateStr))return false;
+    return dateStr<=getTodayIsoDate();
+}
+
+function mapTmdbItemToEntry(raw,forcedType,forcedProviderKey){
+    const mediaType=forcedType||(raw.media_type==='movie'?'movies':'series');
+    const isMovie=mediaType==='movies';
+    const tmdbId=raw.id;
+    const title=isMovie?(raw.title||raw.original_title):(raw.name||raw.original_name);
+    const dateStr=isMovie?raw.release_date:raw.first_air_date;
+    const year=dateStr?dateStr.slice(0,4):'';
+    const vote=raw.vote_average?`★ ${Number(raw.vote_average).toFixed(1)}`:'';
+    const typeLabel=forcedProviderKey?providerData[forcedProviderKey]?.name:(isMovie?'Filme':'Série');
+    const statusParts=[typeLabel,year,vote].filter(Boolean);
+    const poster=raw.poster_path?`${TMDB_IMG_POSTER}${raw.poster_path}`:(raw.backdrop_path?`${TMDB_IMG_POSTER}${raw.backdrop_path}`:'./Src/netflix.png');
+    return{
+        tmdbId,
+        _dTag:`tmdb-${isMovie?'movie':'tv'}-${tmdbId}`,
+        name:title||'Sem título',
+        overview:raw.overview||'',
+        status:statusParts.join(' · '),
+        badge:typeLabel,
+        img:poster,
+        backdrop:raw.backdrop_path?`${TMDB_IMG_BACKDROP}${raw.backdrop_path}`:poster,
+        type:mediaType,
+        provider:forcedProviderKey||currentProvider,
+        providersList:forcedProviderKey?[providerData[forcedProviderKey]?.name].filter(Boolean):[],
+        seasons:null,
+        seasonsMeta:null
+    };
+}
+
+function interleaveMixedItems(moviesList,seriesList){
+    const mixed=[];
+    const maxLen=Math.max(moviesList.length,seriesList.length);
+    for(let i=0;i<maxLen;i++){
+        if(i<moviesList.length)mixed.push(moviesList[i]);
+        if(i<seriesList.length)mixed.push(seriesList[i]);
+    }
+    return mixed;
+}
+
+async function fetchTmdbProviderCatalog(providerKey){
+    const prov=providerData[providerKey];
+    if(!prov)return;
+    try{
+        if(providerKey==='filme'){
+            const [m1,m2,tAll]=await Promise.all([
+                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:2},'catalog'),
+                tmdbFetch('/trending/all/week',{include_adult:'false',page:1},'catalog')
+            ]);
+            const trendingMixed=(tAll.results||[]).filter(r=>r&&(r.media_type==='movie'||r.media_type==='tv')&&isTmdbItemReleased(r,r.media_type==='movie'?'movies':'series'));
+            const list=[
+                ...(m1.results||[]).filter(r=>isTmdbItemReleased(r,'movies')),
+                ...(m2.results||[]).filter(r=>isTmdbItemReleased(r,'movies')),
+                ...trendingMixed
+            ];
+            const seen=new Set();
+            prov.movies=[];
+            prov.series=[];
+            list.forEach(r=>{
+                if(!r||seen.has(`${r.media_type||''}-${r.id}`))return;
+                seen.add(`${r.media_type||''}-${r.id}`);
+                const isTvItem=r.media_type==='tv';
+                const entry=mapTmdbItemToEntry(r,isTvItem?'series':'movies',providerKey);
+                storeFullEntry(entry);
+                if(isTvItem)prov.series.push(lightCatalogEntry(entry));
+                else prov.movies.push(lightCatalogEntry(entry));
+            });
+        }else if(providerKey==='anime'){
+            const [a1,a2,mAnim]=await Promise.all([
+                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:2},'catalog'),
+                tmdbFetch('/discover/movie',{include_adult:'false',with_genres:'16',with_original_language:'ja',sort_by:'popularity.desc',page:1},'catalog')
+            ]);
+            const seen=new Set();
+            prov.series=[];
+            prov.movies=[];
+            (mAnim.results||[]).filter(r=>isTmdbItemReleased(r,'movies')).forEach(r=>{
+                if(!r||seen.has(`m-${r.id}`))return;seen.add(`m-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'movies',providerKey);
+                storeFullEntry(entry);
+                prov.movies.push(lightCatalogEntry(entry));
+            });
+            [...(a1.results||[]),...(a2.results||[])].filter(r=>isTmdbItemReleased(r,'series')).forEach(r=>{
+                if(!r||seen.has(`t-${r.id}`))return;seen.add(`t-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'series',providerKey);
+                storeFullEntry(entry);
+                prov.series.push(lightCatalogEntry(entry));
+            });
+        }else if(providerKey==='dorama'){
+            const [d1,d2,mKor]=await Promise.all([
+                tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:2},'catalog'),
+                tmdbFetch('/discover/movie',{include_adult:'false',with_origin_country:'KR',sort_by:'popularity.desc',page:1},'catalog')
+            ]);
+            const seen=new Set();
+            prov.series=[];
+            prov.movies=[];
+            (mKor.results||[]).filter(r=>isTmdbItemReleased(r,'movies')).forEach(r=>{
+                if(!r||seen.has(`m-${r.id}`))return;seen.add(`m-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'movies',providerKey);
+                storeFullEntry(entry);
+                prov.movies.push(lightCatalogEntry(entry));
+            });
+            [...(d1.results||[]),...(d2.results||[])].filter(r=>isTmdbItemReleased(r,'series')).forEach(r=>{
+                if(!r||seen.has(`t-${r.id}`))return;seen.add(`t-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'series',providerKey);
+                storeFullEntry(entry);
+                prov.series.push(lightCatalogEntry(entry));
+            });
+        }else{
+            const [s1,s2,m1,tAll]=await Promise.all([
+                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:2},'catalog'),
+                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/trending/all/week',{include_adult:'false',page:1},'catalog')
+            ]);
+            const seen=new Set();
+            prov.series=[];
+            prov.movies=[];
+            [...(m1.results||[]),...(tAll.results||[]).filter(x=>x&&x.media_type==='movie')].filter(r=>isTmdbItemReleased(r,'movies')).forEach(r=>{
+                if(!r||seen.has(`m-${r.id}`))return;seen.add(`m-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'movies',providerKey);
+                storeFullEntry(entry);
+                prov.movies.push(lightCatalogEntry(entry));
+            });
+            [...(s1.results||[]),...(s2.results||[]),...(tAll.results||[]).filter(x=>x&&x.media_type==='tv')].filter(r=>isTmdbItemReleased(r,'series')).forEach(r=>{
+                if(!r||seen.has(`t-${r.id}`))return;seen.add(`t-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'series',providerKey);
+                storeFullEntry(entry);
+                prov.series.push(lightCatalogEntry(entry));
+            });
+        }
+        prov.loaded=true;
+    }catch(err){
+        console.error('Erro TMDB:',err);
+        setNetworkStatus(`<span class="text-red-500 font-medium"><i class="fa-solid fa-triangle-exclamation"></i> TMDB: ${err.message}</span>`);
+    }
+}
+
+async function fetchTmdbFullDetails(item){
+    const isMovie=item.type==='movies';
+    const tmdbId=item.tmdbId||parseTmdbIdFromDTag(item._dTag);
+    if(!tmdbId)return item;
+    const endpoint=isMovie?`/movie/${tmdbId}`:`/tv/${tmdbId}`;
+    const details=await tmdbFetch(endpoint,{},'details');
+    const typeLabel=providerData[item.provider]?.name||(isMovie?'Filme':'Série');
+
+    const enriched={
+        ...item,
+        tmdbId,
+        _dTag:`tmdb-${isMovie?'movie':'tv'}-${tmdbId}`,
+        name:(isMovie?details.title:details.name)||item.name,
+        overview:details.overview||item.overview||'',
+        img:details.poster_path?`${TMDB_IMG_POSTER}${details.poster_path}`:item.img,
+        backdrop:details.backdrop_path?`${TMDB_IMG_BACKDROP}${details.backdrop_path}`:item.backdrop,
+        provider:item.provider||currentProvider,
+        providersList:[typeLabel]
+    };
+
+    if(!isMovie&&Array.isArray(details.seasons)){
+        const validSeasons=details.seasons.filter(s=>s.season_number>0&&s.episode_count>0);
+        enriched.seasonsMeta=validSeasons;
+        enriched.seasons={};
+        validSeasons.forEach(s=>{
+            const epCount=Math.max(1,Number(s.episode_count)||1);
+            enriched.seasons[s.season_number]={
+                season_number:s.season_number,
+                name:s.name||`Temporada ${s.season_number}`,
+                episode_count:epCount,
+                episodes:{}
+            };
+            for(let ep=1;ep<=epCount;ep++){
+                enriched.seasons[s.season_number].episodes[ep]={episode_number:ep,name:`Episódio ${ep}`};
+            }
+        });
+    }
+    storeFullEntry(enriched);
+    return enriched;
+}
+
+async function fetchTmdbSeasonEpisodes(tmdbId,seasonNumber){
+    try{
+        const data=await tmdbFetch(`/tv/${tmdbId}/season/${seasonNumber}`,{},'details');
+        const allEps=(data.episodes||[]).filter(ep=>Number(ep.episode_number)>0);
+        const map={};
+        allEps.forEach(ep=>{
+            map[ep.episode_number]={
+                episode_number:ep.episode_number,
+                name:ep.name||`Episódio ${ep.episode_number}`,
+                overview:ep.overview||''
+            };
+        });
+        return map;
+    }catch(_){return null}
+}
+
+async function resolveTrailerEmbedUrl(tmdbId,isMovie,title){
+    if(tmdbId){
+        try{
+            const endpoint=isMovie?`/movie/${tmdbId}/videos`:`/tv/${tmdbId}/videos`;
+            const data=await tmdbFetch(endpoint,{},'details');
+            const vids=Array.isArray(data?.results)?data.results.filter(v=>String(v.site||'').toLowerCase()==='youtube'&&v.key):[];
+            const pick=
+                vids.find(v=>String(v.type||'').toLowerCase()==='trailer'&&v.official)||
+                vids.find(v=>String(v.type||'').toLowerCase()==='trailer')||
+                vids.find(v=>String(v.type||'').toLowerCase()==='teaser')||
+                vids[0];
+            if(pick&&pick.key){
+                return `https://www.youtube.com/embed/${encodeURIComponent(pick.key)}?autoplay=1&rel=0`;
+            }
+        }catch(_){}
+    }
+    const q=encodeURIComponent(`${title||''} trailer oficial`);
+    return `https://www.youtube.com/embed?listType=search&list=${q}`;
+}
+
+function loadTrailerIntoPlayer(url){
+    const iframe=document.getElementById('embedPlayerFrame');
+    if(!iframe||!url)return;
+    isShowingTrailer=true;
+    currentTrailerUrl=url;
+    updateAudioBadge('trailer');
+    updateWatchButtonLabel();
+    if(iframe.src!==url)iframe.src=url;
+    updateEpisodeNavVisibility();
+}
+
+function closeWatchWarningContainer(){
+    document.getElementById('watchWarningContainer')?.classList.add('hidden');
+}
+
+function chooseOfficialStreamingFromWarning(){
+    closeWatchWarningContainer();
+    closeQuotaExhaustedOverlay();
+    toggleStreamingPlatformsSelector(true);
+    document.getElementById('streamingPlatformsPanel')?.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
+function proceedWithMainPlayerExecution(){
+    if(!enforceMonthlyQuotaOrBlock())return;
+    const full=currentItemFullData;
+    if(!full)return;
+    const isMovie=full.type==='movies';
+    const tmdbId=full.tmdbId||parseTmdbIdFromDTag(full._dTag);
+    isShowingTrailer=false;
+    updateWatchButtonLabel();
+    updateAudioBadge(activePlaybackAudioMode);
+    if(tmdbId){
+        loadEmbedIntoPlayer(tmdbId,isMovie,activeSeason,activeEpisodeKey,activePlaybackAudioMode);
+    }
+    recordWatchingProgress(true);
+}
+
+function confirmProceedPlayerAtOwnRisk(){
+    closeWatchWarningContainer();
+    proceedWithMainPlayerExecution();
+}
+
+function startMainPlayerFromTrailer(){
+    if(!enforceLegalGate())return;
+    if(!enforceMonthlyQuotaOrBlock())return;
+    if(!currentItemFullData)return;
+    const warnEl=document.getElementById('watchWarningContainer');
+    if(warnEl){
+        warnEl.classList.remove('hidden');
+        return;
+    }
+    proceedWithMainPlayerExecution();
+}
+
+function updateWatchButtonLabel(){
+    const txt=document.getElementById('watchPlayerBtnText');
+    if(txt)txt.textContent=isShowingTrailer?'Assistir':'Assistindo';
+}
+
+function toggleStreamingPlatformsSelector(forceState){
+    const panel=document.getElementById('streamingPlatformsPanel');
+    const listEl=document.getElementById('streamingPlatformsList');
+    if(!panel)return;
+    const nextOpen=typeof forceState==='boolean'?forceState:panel.classList.contains('hidden');
+    if(nextOpen&&listEl){
+        const queryTitle=(currentDetailTitle||currentItemFullData?.name||'').trim();
+        listEl.innerHTML=STREAMING_PLATFORMS.map(p=>{
+            const targetUrl=p.url(queryTitle);
+            return `<button type="button" onclick="openStreamingPlatform(${JSON.stringify(targetUrl)})" class="bg-amber-400/15 hover:bg-amber-400 text-amber-200 hover:text-gray-950 text-xs font-extrabold py-2.5 px-3 rounded-lg border border-amber-300/35 flex items-center justify-between gap-1.5 shadow-sm transition cursor-pointer"><span><i class="fa-solid fa-play text-[9px] mr-1 opacity-85"></i>${p.name}</span><i class="fa-solid fa-arrow-up-right-from-square text-[10px] font-bold"></i></button>`;
+        }).join('');
+    }
+    panel.classList.toggle('hidden',!nextOpen);
+}
+
+function openStreamingPlatform(url){
+    if(!url)return;
+    window.open(url,'_blank','noopener,noreferrer');
+}
+
+function parseTmdbIdFromDTag(dTag){
+    if(!dTag)return null;
+    const m=String(dTag).match(/^tmdb-(?:movie|tv)-(\d+)$/);
+    return m?Number(m[1]):null;
+}
+
+// Especificacao EmbedMovies.org:
+// Filme: https://myembed.biz/filme/{id}
+// Serie: https://myembed.biz/serie/{id}/{season}/{episode}
+function buildEmbedPlayerUrl(tmdbId,isMovie,season,episode){
+    const base=String(EMBED_BASE||'https://myembed.biz').replace(/\/+$/,'');
+    if(isMovie){
+        return `${base}/filme/${encodeURIComponent(String(tmdbId))}`;
+    }
+    const s=Number(season)||1;
+    const e=Number(episode)||1;
+    return `${base}/serie/${encodeURIComponent(String(tmdbId))}/${encodeURIComponent(String(s))}/${encodeURIComponent(String(e))}`;
+}
+
+function loadEmbedIntoPlayer(tmdbId,isMovie,season,episode,audioMode){
+    if(!enforceMonthlyQuotaOrBlock())return;
+    const iframe=document.getElementById('embedPlayerFrame');
+    if(!iframe||!tmdbId)return;
+    isShowingTrailer=false;
+    updateWatchButtonLabel();
+    updateAudioBadge(audioMode||activePlaybackAudioMode);
+    const url=buildEmbedPlayerUrl(tmdbId,isMovie,season,episode,audioMode);
+    if(iframe.src!==url)iframe.src=url;
+    updateEpisodeNavVisibility();
+}
+
+function clearPlayerPath(){
+    closeWatchWarningContainer();
+    closeQuotaExhaustedOverlay();
+    isShowingTrailer=true;
+    currentTrailerUrl='';
+    updateWatchButtonLabel();
+    toggleStreamingPlatformsSelector(false);
+    const iframe=document.getElementById('embedPlayerFrame');
+    if(iframe)iframe.removeAttribute('src');
+}
+
+function lightCatalogEntry(entry){
+  return{tmdbId:entry.tmdbId,name:entry.name,status:entry.status||'',badge:entry.badge||null,img:entry.img||'',backdrop:entry.backdrop||'',type:entry.type,provider:entry.provider,_dTag:entry._dTag||null};
+}
+function storeFullEntry(entry){
+  if(!entry)return;
+  const key=entry._dTag||(entry.provider+'|'+entry.name);
+  window.__lpMediaIndex[key]=entry;
+  if(entry.name)window.__lpMediaIndex['name:'+(entry.provider||currentProvider)+'|'+entry.name]=entry;
+}
+function getFullEntry(item){
+  if(!item)return null;
+  if(item.seasons||item.overview)return item;
+  const key=item._dTag||(item.provider+'|'+item.name);
+  return window.__lpMediaIndex[key]||window.__lpMediaIndex['name:'+(item.provider||currentProvider)+'|'+item.name]||item;
+}
+function progressKeyFromItem(item,title){
+  if(item&&item._dTag)return 'd:'+item._dTag;
+  const prov=(item&&item.provider)||currentProvider||'';
+  const name=(item&&item.name)||title||currentDetailTitle||'';
+  return 'n:'+prov+'|'+name;
+}
+function getProgressEntry(item,title){return progressMap[progressKeyFromItem(item,title)]||null}
+
+async function recordWatchingProgress(forceSync=true){
+  if(!currentDetailTitle||!currentItemFullData)return;
+  const isMovie=currentItemFullData.type==='movies';
+  const snap={
+      tmdbId:currentItemFullData.tmdbId||parseTmdbIdFromDTag(currentItemFullData._dTag),
+      name:currentDetailTitle,
+      img:currentDetailImg||'',
+      provider:currentItemFullData.provider||currentProvider,
+      type:currentItemFullData.type||currentMediaType,
+      _dTag:currentItemFullData._dTag||null,
+      season:isMovie?null:String(activeSeason||1),
+      episode:isMovie?null:String(activeEpisodeKey||1),
+      audioMode:activePlaybackAudioMode||'dublado',
+      completed:false,
+      updatedAt:Date.now()
+  };
+  const key=progressKeyFromItem(snap,snap.name);
+  progressMap[key]=snap;
+
+  const histIdx=historyTitles.findIndex(h=>h.name===snap.name);
+  const histEntry={
+      tmdbId:snap.tmdbId,
+      name:snap.name,
+      img:snap.img,
+      type:snap.type,
+      provider:snap.provider,
+      _dTag:snap._dTag,
+      viewedAt:Date.now(),
+      progress:{season:snap.season,episode:snap.episode,audioMode:snap.audioMode,completed:false,updatedAt:snap.updatedAt}
+  };
+  if(histIdx>=0)historyTitles[histIdx]={...historyTitles[histIdx],...histEntry};
+  else{historyTitles.unshift(histEntry);if(historyTitles.length>50)historyTitles=historyTitles.slice(0,50)}
+  renderHistoryModalList();
+  if(catalogMode==='continue')renderCatalog();
+  if(forceSync&&window.syncUserMetaToNetwork){
+      await window.syncUserMetaToNetwork({saved:savedTitles,history:historyTitles,progress:Object.values(progressMap),legalTerms:legalAcceptanceRecord});
+  }
+}
+
+function scrollRail(id,dir){const el=document.getElementById(id);if(!el)return;el.scrollBy({left:dir*Math.max(220,Math.floor(el.clientWidth*0.72)),behavior:'smooth'})}
+function buildSmartSearchQuery(){const data=providerData[currentProvider]||providerData.anime;return `${data.name||currentProvider} assistir catálogo`}
+function updateSearchEnginesHint(){
+    const data=providerData[currentProvider]||providerData.anime;
+    const tipo=catalogMode==='continue'?'Continuar':'Conteúdos';
+    const label=`${data.name} · ${tipo}`;
+    const d=document.getElementById('searchEnginesHintDesktop'),m=document.getElementById('searchEnginesHintMobile');
+    if(d)d.textContent=label;if(m)m.textContent=label;
+}
+function openSearchEngine(engine){
+    const q=encodeURIComponent(buildSmartSearchQuery());
+    const map={google:`https://www.google.com/search?q=${q}`,duckduckgo:`https://duckduckgo.com/?q=${q}`,bing:`https://www.bing.com/search?q=${q}`,youtube:`https://www.youtube.com/results?search_query=${q}`,startpage:`https://www.startpage.com/sp/search?query=${q}`,brave:`https://search.brave.com/search?q=${q}`};
+    if(map[engine])window.open(map[engine],'_blank','noopener,noreferrer');
+}
+function setMediaLoading(show,text){const o=document.getElementById('mediaLoadingOverlay'),t=document.getElementById('mediaLoadingText');if(t&&text)t.textContent=text;if(o)o.classList.toggle('hidden',!show)}
+
+function getEpisodeSequence(){
+    const seq=[];
+    const seasons=Object.keys(currentSeasonsData||{}).sort((a,b)=>Number(a)-Number(b));
+    for(const season of seasons){
+        const eps=currentSeasonsData[season]?.episodes||{};
+        const keys=Object.keys(eps).sort((a,b)=>Number(a)-Number(b));
+        for(const ep of keys)seq.push({season:Number(season),ep:Number(ep)});
+    }
+    return seq;
+}
+function getCurrentEpisodeIndex(){
+    const seq=getEpisodeSequence();if(!seq.length)return -1;
+    const season=Number(activeSeason),ep=Number(activeEpisodeKey||1);
+    return seq.findIndex(x=>x.season===season&&x.ep===ep);
+}
+function updateEpisodeNavVisibility(){
+    const prevBtn=document.getElementById('episodePrevBtn'),nextBtn=document.getElementById('episodeNextBtn');
+    if(!prevBtn||!nextBtn)return;
+    const isMovie=currentItemFullData?.type==='movies';
+    if(isMovie||isShowingTrailer){prevBtn.classList.remove('visible');nextBtn.classList.remove('visible');return}
+    const seq=getEpisodeSequence(),idx=getCurrentEpisodeIndex();
+    prevBtn.classList.toggle('visible',seq.length>1&&idx>0);
+    nextBtn.classList.toggle('visible',seq.length>1&&idx>=0&&idx<seq.length-1);
+}
+async function goToEpisodeAt(index){
+    if(!enforceMonthlyQuotaOrBlock())return;
+    const seq=getEpisodeSequence();if(index<0||index>=seq.length)return;
+    const target=seq[index];
+    activeSeason=target.season;
+    activeEpisodeKey=target.ep;
+    renderSeasonsTabBar();
+    renderDetailEpisodesUI();
+    const tmdbId=currentItemFullData?.tmdbId||parseTmdbIdFromDTag(currentItemFullData?._dTag);
+    loadEmbedIntoPlayer(tmdbId,false,activeSeason,activeEpisodeKey,activePlaybackAudioMode);
+    await recordWatchingProgress(true);
+}
+function episodePrev(){const idx=getCurrentEpisodeIndex();if(idx>0)goToEpisodeAt(idx-1)}
+function episodeNext(){const idx=getCurrentEpisodeIndex(),seq=getEpisodeSequence();if(idx>=0&&idx<seq.length-1)goToEpisodeAt(idx+1)}
+
+function buildShareUrl(){
+    const url=new URL(window.location.href);
+    ['play','playName','provider','s','e','audio'].forEach(k=>url.searchParams.delete(k));
+    const dTag=currentItemFullData&&currentItemFullData._dTag;
+    if(dTag)url.searchParams.set('play',String(dTag));
+    else{url.searchParams.set('playName',String(currentDetailTitle||currentItemFullData?.name||''));url.searchParams.set('provider',String(currentItemFullData?.provider||currentProvider||''))}
+    url.searchParams.set('s',String(activeSeason||1));
+    if(activeEpisodeKey!=null&&activeEpisodeKey!=='')url.searchParams.set('e',String(activeEpisodeKey));
+    url.searchParams.set('audio',String(activePlaybackAudioMode||'dublado'));
+    return url.toString();
+}
+async function shareCurrentContent(){
+    if(!currentDetailTitle&&!currentItemFullData){alert('Nenhum conteúdo aberto para compartilhar.');return}
+    const shareUrl=buildShareUrl(),title=currentDetailTitle||currentItemFullData?.name||'LorePlay';
+    const epLabel=(currentItemFullData?.type!=='movies'&&activeEpisodeKey!=null)?` · T${activeSeason}E${activeEpisodeKey}`:'';
+    const text=`${title}${epLabel} no LorePlay`;
+    const icon=document.getElementById('shareContentIcon'),label=document.getElementById('shareContentText');
+    try{if(navigator.share){await navigator.share({title,text,url:shareUrl});return}}catch(err){if(err&&err.name==='AbortError')return}
+    try{
+        await navigator.clipboard.writeText(shareUrl);
+        if(label)label.textContent='Copiado';if(icon)icon.className='fa-solid fa-check text-secondary';
+        setTimeout(()=>{if(label)label.textContent='Enviar';if(icon)icon.className='fa-solid fa-share-nodes'},1800);
+    }catch(_){prompt('Copie o link para compartilhar:',shareUrl)}
+}
+
+async function resolveSharedCatalogItem(play,playName,provider){
+    let item=null;
+    if(play){
+        item=window.__lpMediaIndex[play]||null;
+        if(!item){
+            const m=String(play).match(/^tmdb-(movie|tv)-(\d+)$/);
+            if(m){
+                item={tmdbId:Number(m[2]),type:m[1]==='movie'?'movies':'series',_dTag:play,provider:provider||currentProvider,name:playName||'Carregando...'};
+            }
+        }
+    }
+    if(!item&&playName){
+        const prov=provider||'';
+        if(prov)item=window.__lpMediaIndex['name:'+prov+'|'+playName]||null;
+        if(!item){
+            try{
+                const res=await tmdbFetch('/search/multi',{query:playName},'catalog');
+                const hit=(res.results||[]).find(r=>(r.media_type==='tv'||r.media_type==='movie')&&isTmdbItemReleased(r,r.media_type==='movie'?'movies':'series'));
+                if(hit)item=mapTmdbItemToEntry(hit,hit.media_type==='movie'?'movies':'series',prov||currentProvider);
+            }catch(_){}
+        }
+    }
+    return item;
+}
+async function tryOpenSharedContent(){
+    const params=new URLSearchParams(window.location.search);
+    const play=params.get('play'),playName=params.get('playName');
+    if(!play&&!playName)return;if(window.__lpOpeningShared)return;window.__lpOpeningShared=true;
+    try{
+        const season=Number(params.get('s')||1),episode=Number(params.get('e')||1),audio=params.get('audio')||'dublado',provider=params.get('provider')||'';
+        const item=await resolveSharedCatalogItem(play,playName,provider);if(!item)return;
+        await openDetailModal(item.name,item.img||'',item.status||'',{...item,_progress:{season,episode,audioMode:audio}});
+    }finally{window.__lpOpeningShared=false}
+}
+
+function isPlayerFullscreen(){const stage=document.getElementById('playerStage');return !!(document.fullscreenElement===stage||document.webkitFullscreenElement===stage)}
+async function lockLandscapeIfPossible(){try{if(screen.orientation&&typeof screen.orientation.lock==='function')await screen.orientation.lock('landscape')}catch(_){}}
+async function unlockOrientationIfPossible(){try{if(screen.orientation&&typeof screen.orientation.unlock==='function')await screen.orientation.unlock()}catch(_){}}
+function updateFullscreenIcon(){const icon=document.getElementById('fullscreenIcon');if(!icon)return;icon.className=isPlayerFullscreen()?'fa-solid fa-compress':'fa-solid fa-expand'}
+async function togglePlayerFullscreen(){
+    const stage=document.getElementById('playerStage');if(!stage)return;
+    try{
+        if(isPlayerFullscreen()){if(document.exitFullscreen)await document.exitFullscreen();else if(document.webkitExitFullscreen)document.webkitExitFullscreen();await unlockOrientationIfPossible()}
+        else{if(stage.requestFullscreen)await stage.requestFullscreen();else if(stage.webkitRequestFullscreen)stage.webkitRequestFullscreen();if(window.matchMedia('(max-width:1023px)').matches)await lockLandscapeIfPossible()}
+    }catch(err){console.warn(err)}
+    updateFullscreenIcon();
+}
+document.addEventListener('fullscreenchange',async()=>{updateFullscreenIcon();if(!document.fullscreenElement)await unlockOrientationIfPossible()});
+document.addEventListener('webkitfullscreenchange',async()=>{updateFullscreenIcon();if(!document.webkitFullscreenElement)await unlockOrientationIfPossible()});
+
+function openCurrentTitleOnProvider(){
+    const q=(currentDetailTitle||'').trim();if(!q){alert('Nenhum título aberto.');return}
+    const provKey=currentItemFullData?.provider||currentProvider;
+    const data=(isAvailableProvider(provKey)?providerData[provKey]:null)||providerData[currentProvider]||providerData.anime;
+    window.open(typeof data.searchUrl==='function'?data.searchUrl(q):(data.url||'https://www.themoviedb.org'),'_blank','noopener,noreferrer');
+}
+
+function renderSkeletonGrid(count=10){const g=document.getElementById('contentGrid');if(!g)return;g.innerHTML=Array.from({length:count}).map(()=>`<div class="content-card skeleton-card pointer-events-none"><div class="content-thumb skeleton"></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div></div>`).join('')}
+
+function collectBannerSlidesFromCatalog(){
+    const items=[];
+    const cur=providerData[currentProvider];
+    const pool=interleaveMixedItems(cur?.movies||[],cur?.series||[]);
+    Object.keys(providerData).forEach(k=>{
+        if(k===currentProvider)return;
+        pool.push(...interleaveMixedItems((providerData[k].movies||[]).slice(0,2),(providerData[k].series||[]).slice(0,2)));
+    });
+    pool.forEach(it=>{
+        const full=getFullEntry(it)||it;
+        const bannerUrl=full.backdrop||it.backdrop||it.img;
+        if(bannerUrl&&it.name){
+            items.push({img:bannerUrl,title:it.name,desc:full.overview||it.status||'',item:it});
+        }
+    });
+    return items.length?items.slice(0,10):[...SRC_FALLBACK_SLIDES];
+}
+function rebuildBannerFromCatalog(){slides=collectBannerSlidesFromCatalog();currentSlide=0;const dots=document.getElementById('carouselDots');if(dots)dots.innerHTML=slides.map((_,i)=>`<span onclick="event.stopPropagation();setSlide(${i})" class="carousel-dot ${i===0?'w-2 h-2 rounded-full bg-secondary':'w-1.5 h-1.5 rounded-full bg-white/50'}"></span>`).join('');updateSlideUI();clearInterval(slideInterval);slideInterval=setInterval(nextSlide,5000)}
+function updateSlideUI(){if(!slides.length)return;const s=slides[currentSlide];const img=document.getElementById('bannerImg'),t=document.getElementById('bannerTitle'),d=document.getElementById('bannerDesc'),h=document.getElementById('heroBanner');img.style.opacity='.3';setTimeout(()=>{img.src=s.img;t.textContent=s.title;d.textContent=s.desc||'';h.onclick=()=>{if(!enforceLegalGate())return;if(s.item)openDetailModal(s.title,s.item.img||s.img,s.desc||'',s.item);else openDetailModal(s.title,s.img,s.desc||'')};img.style.opacity='.75'},200);document.querySelectorAll('#carouselDots .carousel-dot').forEach((dot,i)=>{dot.className=i===currentSlide?'carousel-dot w-2 h-2 rounded-full bg-secondary':'carousel-dot w-1.5 h-1.5 rounded-full bg-white/50'})}
+function nextSlide(){if(!slides.length)return;currentSlide=(currentSlide+1)%slides.length;updateSlideUI()}
+function prevSlide(){if(!slides.length)return;currentSlide=(currentSlide-1+slides.length)%slides.length;updateSlideUI()}
+function setSlide(i){currentSlide=i;updateSlideUI();clearInterval(slideInterval);slideInterval=setInterval(nextSlide,5000)}
+(function setupHeroSwipe(){const h=document.getElementById('heroBanner');if(!h)return;let startX=0,startY=0,tracking=false;h.addEventListener('touchstart',e=>{if(!e.touches[0])return;tracking=true;startX=e.touches[0].clientX;startY=e.touches[0].clientY;clearInterval(slideInterval)},{passive:true});h.addEventListener('touchend',e=>{if(!tracking)return;tracking=false;const t=e.changedTouches&&e.changedTouches[0];if(!t)return;const dx=t.clientX-startX,dy=t.clientY-startY;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)){if(dx<0)nextSlide();else prevSlide()}slideInterval=setInterval(nextSlide,5000)},{passive:true})})();
+
+function openModal(id){document.getElementById(id)?.classList.remove('hidden');if(id==='savedModal')renderSavedModalList();if(id==='historyModal')renderHistoryModalList();if(id==='detailModal')document.body.style.overflow='hidden'}
+function closeModal(id){
+    document.getElementById(id)?.classList.add('hidden');
+    if(id==='detailModal'){
+        closeWikiArticleSubmodal();
+        document.body.style.overflow='';
+        if(isPlayerFullscreen()){try{document.exitFullscreen?.()}catch(_){}}
+        unlockOrientationIfPossible();
+        clearPlayerPath();
+        document.getElementById('episodePrevBtn')?.classList.remove('visible');
+        document.getElementById('episodeNextBtn')?.classList.remove('visible');
+    }
+}
+function closeModalOnBackdrop(e,id){if(e.target.id===id)closeModal(id)}
+
+function collectSuggestions(current){
+    const list=[];const seen=new Set([current?.name||currentDetailTitle]);
+    const push=(it)=>{if(!it||!it.name||seen.has(it.name))return;seen.add(it.name);list.push(it)};
+    const prov=current?.provider||currentProvider;
+    if(isAvailableProvider(prov)){interleaveMixedItems(providerData[prov]?.movies||[],providerData[prov]?.series||[]).forEach(push)}
+    Object.keys(providerData).forEach(k=>{if(k===prov)return;interleaveMixedItems(providerData[k].movies||[],providerData[k].series||[]).forEach(push)});
+    return list.slice(0,24);
+}
+function renderSuggestions(){
+    const c=document.getElementById('suggestionsContainer');if(!c)return;
+    const items=collectSuggestions(currentItemFullData);
+    if(!items.length){c.innerHTML='<p class="text-xs text-gray-500">Sem sugestões no momento.</p>';return}
+    c.innerHTML=items.map(item=>{const j=JSON.stringify(item).replace(/'/g,'&#39;');return `<div class="suggest-card" onclick='openDetailModal(${JSON.stringify(item.name)},${JSON.stringify(item.img||"")},${JSON.stringify(item.status||"")},${j})'><div class="thumb"><img src="${item.img||''}" alt="" loading="lazy"></div><p>${item.name}</p></div>`}).join('');
+}
+function updateDetailLayoutForType(isMovie){
+    const ss=document.getElementById('seasonsSection'),es=document.getElementById('episodesSection');
+    if(ss)ss.classList.toggle('hidden',!!isMovie);
+    if(es)es.classList.toggle('hidden',!!isMovie);
+}
+
+// --- WIKIPEDIA API INTEGRATION FOR DETAIL MODAL ---
+function resetWikiModalSections(title){
+    window.__lpWikiStoryItems=[];
+    window.__lpWikiRelatedItems=[];
+    const badge=document.getElementById('wikiSmartQueryBadge');
+    const provLabel=providerData[currentItemFullData?.provider||currentProvider]?.name||'';
+    if(badge)badge.textContent=`${title||''} ${provLabel}`.trim();
+
+    const statusEl=document.getElementById('wikiCastStatus');
+    if(statusEl)statusEl.textContent='Buscando...';
+
+    const castTrack=document.getElementById('wikiCastStoriesTrack');
+    if(castTrack){
+        castTrack.innerHTML=Array.from({length:5}).map(()=>`<div class="wiki-story-item pointer-events-none"><div class="wiki-story-ring"><div class="wiki-story-avatar skeleton"></div></div><span class="wiki-story-name text-gray-500">...</span></div>`).join('');
+    }
+
+    const metaEl=document.getElementById('wikiMetaList');
+    if(metaEl){
+        metaEl.innerHTML=`<div class="wiki-info-row"><span class="wiki-info-label">Resumo &amp; Ficha</span><span class="wiki-info-value text-gray-400">Consultando Wikipédia...</span></div>`;
+    }
+
+    const relTrack=document.getElementById('wikiRelatedTrack');
+    if(relTrack){
+        relTrack.innerHTML=Array.from({length:4}).map(()=>`<div class="wiki-article-card pointer-events-none"><div class="wiki-article-thumb skeleton"></div><div class="wiki-article-body"><span class="wiki-article-title text-gray-500">Carregando...</span></div></div>`).join('');
+    }
+}
+
+function stripHtmlTags(html){
+    const div=document.createElement('div');
+    div.innerHTML=String(html||'');
+    return (div.textContent||div.innerText||'').replace(/\[\d+\]/g,'').replace(/\s+/g,' ').trim();
+}
+
+async function wikiApiFetch(lang,paramsObj){
+    const orderedEntries=Object.entries(paramsObj||{})
+        .filter(([,v])=>v!==undefined&&v!==null&&v!=='')
+        .sort(([a],[b])=>a.localeCompare(b));
+    const canonicalQs=new URLSearchParams(orderedEntries).toString();
+    const cacheKey=`wiki:${lang}:${canonicalQs}`;
+
+    return cachedFetchJson(cacheKey,'wiki',async()=>{
+        const qs=new URLSearchParams({
+            action:'query',
+            format:'json',
+            origin:'*',
+            ...paramsObj
+        });
+        const res=await fetch(`https://${lang}.wikipedia.org/w/api.php?${qs.toString()}`);
+        if(!res.ok)throw new Error(`Wiki HTTP ${res.status}`);
+        return res.json();
+    });
+}
+
+function extractInfoboxOrTextFacts(wikitext,extractText,fullItem){
+    const facts=[];
+    const cleanWikiVal=(val)=>String(val||'')
+        .replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g,'$1')
+        .replace(/\{\{[^{}]*\}\}/g,' ')
+        .replace(/<[^>]+>/g,' ')
+        .replace(/'''?/g,'')
+        .replace(/&nbsp;/g,' ')
+        .replace(/\s+/g,' ')
+        .trim();
+
+    const fieldMap=[
+        {keys:['autor','escritor','criador','criado por','roteiro','autor(a)','mangaká','author','creator','writer'],label:'Autor / Criador'},
+        {keys:['diretor','direção','realizador','director'],label:'Direção'},
+        {keys:['distribuidora','emissora','estúdio','estudio','produtora','distributor','network','studio'],label:'Distribuidora / Estúdio'},
+        {keys:['gênero','genero','genre'],label:'Gênero'},
+        {keys:['lançamento','data de lançamento','exibição','estreia','release date'],label:'Lançamento'},
+        {keys:['país','país de origem','pais','country'],label:'Origem'}
+    ];
+
+    if(wikitext){
+        const lines=wikitext.split('\n');
+        const foundLabels=new Set();
+        for(const line of lines){
+            const m=line.match(/^\s*\|\s*([^=]+?)\s*=\s*(.+)$/);
+            if(!m)continue;
+            const rawKey=m[1].trim().toLowerCase();
+            const rawVal=cleanWikiVal(m[2]);
+            if(!rawVal||rawVal.length<2||rawVal.length>160)continue;
+            for(const spec of fieldMap){
+                if(foundLabels.has(spec.label))continue;
+                if(spec.keys.some(k=>rawKey===k||rawKey.startsWith(k+' '))){
+                    foundLabels.add(spec.label);
+                    facts.push({label:spec.label,value:rawVal});
+                    break;
+                }
+            }
+        }
+    }
+
+    if(fullItem?.status&&!facts.some(f=>f.label==='Lançamento'||f.label==='Gênero')){
+        facts.unshift({label:'Catálogo',value:fullItem.status});
+    }
+    if(extractText){
+        facts.push({label:'Sinopse Wikipédia',value:extractText.length>260?extractText.slice(0,257)+'…':extractText});
+    }
+    return facts.slice(0,6);
+}
+
+function extractCastAndCharacters(wikitext,extractText,title){
+    const candidates=[];
+    const seen=new Set();
+    const addPerson=(name,role)=>{
+        const clean=String(name||'').replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g,'$1').replace(/['"()]/g,'').trim();
+        if(!clean||clean.length<2||clean.length>38)return;
+        if(/^(episódio|episodios|temporada|referências|ver também|ligações externas|lista de|elenco|personagens|enredo|recepção|crítica|produção|lançamento|trilha sonora)$/i.test(clean))return;
+        if(clean.toLowerCase()===(title||'').toLowerCase())return;
+        const key=clean.toLowerCase();
+        if(seen.has(key))return;
+        seen.add(key);
+        candidates.push({name:clean,role:role||'Elenco / Personagem',img:''});
+    };
+
+    if(wikitext){
+        const castSectionMatch=wikitext.match(/==+\s*(?:Elenco|Personagens|Cast|Characters|Vozes|Dublagem)[^=]*==+([\s\S]*?)(?:\n==+|$)/i);
+        const targetBlock=castSectionMatch?castSectionMatch[1]:wikitext;
+        const linkMatches=[...targetBlock.matchAll(/\[\[([^\]|#]+)(?:\|([^\]]+))?\]\]/g)];
+        for(const lm of linkMatches){
+            const label=(lm[2]||lm[1]||'').trim();
+            if(label&&!/^(arquivo|ficheiro|file|image|categoria|wikipedia):/i.test(label)){
+                addPerson(label,castSectionMatch?'Elenco / Personagem':'Destaque');
+                if(candidates.length>=12)break;
+            }
+        }
+    }
+
+    if(candidates.length<4&&extractText){
+        const nameMatches=[...extractText.matchAll(/\b([A-ZÀ-Ú][a-zà-ú]+(?:\s+[A-ZÀ-Ú][a-zà-ú]+){1,2})\b/g)];
+        for(const nm of nameMatches){
+            addPerson(nm[1],'Mencionado na Wikipédia');
+            if(candidates.length>=10)break;
+        }
+    }
+
+    return candidates.slice(0,12);
+}
+
+async function enrichCastThumbnailsFromWiki(lang,people){
+    const withThumbs=people.slice(0,8);
+    if(!withThumbs.length)return people;
+    try{
+        const titles=withThumbs.map(p=>p.name).join('|');
+        const data=await wikiApiFetch(lang,{
+            titles,
+            prop:'pageimages',
+            pithumbsize:160
+        });
+        const pages=data?.query?.pages||{};
+        const thumbByTitle=new Map();
+        Object.values(pages).forEach(pg=>{
+            if(pg?.title&&pg?.thumbnail?.source){
+                thumbByTitle.set(pg.title.toLowerCase(),pg.thumbnail.source);
+            }
+        });
+        return people.map(p=>{
+            const hit=thumbByTitle.get(p.name.toLowerCase());
+            return hit?{...p,img:hit}:p;
+        });
+    }catch(_){
+        return people;
+    }
+}
+
+function renderWikiCastStories(people,statusText){
+    window.__lpWikiStoryItems=Array.isArray(people)?people:[];
+    const track=document.getElementById('wikiCastStoriesTrack');
+    const st=document.getElementById('wikiCastStatus');
+    if(st)st.textContent=statusText||'';
+    if(!track)return;
+    if(!people||!people.length){
+        track.innerHTML='<p class="text-xs text-gray-500 py-2">Nenhum personagem ou elenco encontrado na Wikipédia.</p>';
+        return;
+    }
+    track.innerHTML=people.map((p,idx)=>{
+        const initials=p.name.split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase()||'?';
+        const safeName=p.name.replace(/"/g,'&quot;');
+        return `<div class="wiki-story-item" title="${safeName} · ${p.role.replace(/"/g,'&quot;')}" onclick="openWikiArticleSubmodal('story',${idx})">
+            <div class="wiki-story-ring">
+                <div class="wiki-story-avatar">${p.img?`<img src="${p.img}" alt="${safeName}" loading="lazy">`:`<span>${initials}</span>`}</div>
+            </div>
+            <span class="wiki-story-name">${p.name}</span>
+        </div>`;
+    }).join('');
+}
+
+function renderWikiMetaList(facts,articleUrl,articleTitle){
+    const el=document.getElementById('wikiMetaList');
+    if(!el)return;
+    if(!facts||!facts.length){
+        el.innerHTML='<div class="wiki-info-row"><span class="wiki-info-label">Informação</span><span class="wiki-info-value text-gray-400">Sem detalhes adicionais na Wikipédia.</span></div>';
+        return;
+    }
+    const rows=facts.map(f=>`<div class="wiki-info-row"><span class="wiki-info-label">${f.label}</span><span class="wiki-info-value">${f.value}</span></div>`);
+    if(articleUrl){
+        rows.push(`<div class="wiki-info-row"><span class="wiki-info-label">Fonte</span><a href="${articleUrl}" target="_blank" rel="noopener noreferrer" class="wiki-info-value text-purple-300 hover:underline font-semibold">${articleTitle||'Ler na Wikipédia'} <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i></a></div>`);
+    }
+    el.innerHTML=rows.join('');
+}
+
+function renderWikiRelatedArticles(articles){
+    window.__lpWikiRelatedItems=Array.isArray(articles)?articles:[];
+    const track=document.getElementById('wikiRelatedTrack');
+    if(!track)return;
+    if(!articles||!articles.length){
+        track.innerHTML='<p class="text-xs text-gray-500 py-2">Nenhum artigo semelhante encontrado.</p>';
+        return;
+    }
+    track.innerHTML=articles.map((a,idx)=>{
+        return `<div class="wiki-article-card" onclick="openWikiArticleSubmodal('related',${idx})">
+            <div class="wiki-article-thumb">${a.thumb?`<img src="${a.thumb}" alt="${a.title.replace(/"/g,'&quot;')}" loading="lazy">`:`<i class="fa-brands fa-wikipedia-w"></i>`}</div>
+            <div class="wiki-article-body">
+                <span class="wiki-article-title">${a.title}</span>
+                <span class="wiki-article-desc">${a.snippet||'Artigo da Wikipédia'}</span>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function closeWikiArticleSubmodal(){
+    _wikiSubmodalSeq++;
+    const modal=document.getElementById('wikiArticleSubmodal');
+    if(modal)modal.classList.add('hidden');
+}
+
+function closeWikiArticleSubmodalOnBackdrop(e){
+    if(e.target&&e.target.id==='wikiArticleSubmodal')closeWikiArticleSubmodal();
+}
+
+function formatWikiArticleParagraphs(extractText){
+    const raw=String(extractText||'').trim();
+    if(!raw)return '<p class="text-gray-400">Conteúdo textual não disponível para este artigo na Wikipédia.</p>';
+    const parts=raw.split(/\n{2,}|\n/).map(p=>p.trim()).filter(Boolean);
+    return parts.map(p=>`<p>${p.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</p>`).join('');
+}
+
+async function openWikiArticleSubmodal(kind,index){
+    const sourceList=kind==='story'?window.__lpWikiStoryItems:window.__lpWikiRelatedItems;
+    const item=sourceList&&sourceList[index];
+    if(!item)return;
+
+    const seq=++_wikiSubmodalSeq;
+    const modal=document.getElementById('wikiArticleSubmodal');
+    const badge=document.getElementById('wikiSubmodalBadge');
+    const titleEl=document.getElementById('wikiSubmodalTitle');
+    const bodyEl=document.getElementById('wikiSubmodalContent');
+    if(!modal||!titleEl||!bodyEl)return;
+
+    const initialTitle=item.title||item.name||'Artigo Wikipédia';
+    if(badge)badge.textContent=kind==='story'?(item.role||'Personagem / Elenco · Wikipédia'):'Artigo Semelhante · Wikipédia';
+    titleEl.textContent=initialTitle;
+    bodyEl.innerHTML=`<div class="flex items-center gap-2 text-xs text-gray-400 py-8 justify-center"><i class="fa-solid fa-spinner fa-spin text-secondary"></i><span>Carregando artigo "${initialTitle.replace(/</g,'&lt;')}" na Wikipédia...</span></div>`;
+    modal.classList.remove('hidden');
+
+    const langs=[_activeWikiLang,'pt','en'].filter((v,i,a)=>v&&a.indexOf(v)===i);
+    let resolvedPage=null;
+    let resolvedLang=_activeWikiLang||'pt';
+
+    for(const lang of langs){
+        if(seq!==_wikiSubmodalSeq)return;
+        try{
+            let targetTitle=initialTitle;
+            let pageData=await wikiApiFetch(lang,{
+                titles:targetTitle,
+                redirects:'1',
+                prop:'extracts|pageimages|info',
+                explaintext:'1',
+                exsectionformat:'plain',
+                piprop:'thumbnail',
+                pithumbsize:480,
+                inprop:'url'
+            });
+            let pagesObj=pageData?.query?.pages||{};
+            let page=Object.values(pagesObj)[0];
+            if(!page||page.missing!==undefined||!String(page.extract||'').trim()){
+                const searchRes=await wikiApiFetch(lang,{
+                    list:'search',
+                    srsearch:initialTitle,
+                    srlimit:1
+                });
+                const hitTitle=searchRes?.query?.search?.[0]?.title;
+                if(hitTitle){
+                    pageData=await wikiApiFetch(lang,{
+                        titles:hitTitle,
+                        redirects:'1',
+                        prop:'extracts|pageimages|info',
+                        explaintext:'1',
+                        exsectionformat:'plain',
+                        piprop:'thumbnail',
+                        pithumbsize:480,
+                        inprop:'url'
+                    });
+                    page=Object.values(pageData?.query?.pages||{})[0];
+                }
+            }
+            if(page&&page.missing===undefined&&String(page.extract||'').trim()){
+                resolvedPage=page;
+                resolvedLang=lang;
+                break;
+            }
+        }catch(_){}
+    }
+
+    if(seq!==_wikiSubmodalSeq)return;
+
+    if(!resolvedPage){
+        const fallbackUrl=item.fullurl||`https://${resolvedLang}.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(initialTitle)}`;
+        bodyEl.innerHTML=`
+            ${item.thumb||item.img?`<img src="${item.thumb||item.img}" alt="${initialTitle.replace(/"/g,'&quot;')}" class="w-full max-h-56 object-cover rounded-xl bg-black/40 border border-white/10">`:''}
+            <p class="text-xs text-gray-300 leading-relaxed">${(item.snippet||item.role||'Não foi possível carregar o texto completo deste artigo diretamente.').replace(/</g,'&lt;')}</p>
+            <div class="pt-1">
+                <a href="${fallbackUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-secondary text-white text-xs font-bold hover:opacity-90 transition">
+                    Abrir na Wikipédia <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                </a>
+            </div>`;
+        return;
+    }
+
+    const pageTitle=resolvedPage.title||initialTitle;
+    const thumbSrc=resolvedPage.thumbnail?.source||item.thumb||item.img||'';
+    const articleUrl=resolvedPage.fullurl||`https://${resolvedLang}.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/\s+/g,'_'))}`;
+    titleEl.textContent=pageTitle;
+
+    bodyEl.innerHTML=`
+        ${thumbSrc?`<img src="${thumbSrc}" alt="${pageTitle.replace(/"/g,'&quot;')}" class="w-full max-h-60 object-cover rounded-xl bg-black/40 border border-white/10">`:''}
+        <div class="wiki-submodal-paragraphs">${formatWikiArticleParagraphs(resolvedPage.extract)}</div>
+        <div class="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+            <span class="text-[11px] text-gray-400">Wikipédia (${resolvedLang.toUpperCase()})</span>
+            <a href="${articleUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-secondary text-white text-xs font-bold border border-white/15 transition">
+                Ver artigo completo <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+            </a>
+        </div>`;
+}
+
+async function loadWikipediaContentForDetail(title,fullItem){
+    const seq=++_wikiFetchSeq;
+    const cleanTitle=(title||'').trim();
+    if(!cleanTitle)return;
+    resetWikiModalSections(cleanTitle);
+
+    const provName=providerData[fullItem?.provider||currentProvider]?.name||'';
+    const searchTerm=`${cleanTitle} ${provName}`.trim();
+
+    for(const lang of ['pt','en']){
+        if(seq!==_wikiFetchSeq)return;
+        try{
+            const searchRes=await wikiApiFetch(lang,{
+                list:'search',
+                srsearch:searchTerm,
+                srlimit:8
+            });
+            const hits=searchRes?.query?.search||[];
+            const fallbackHits=!hits.length?((await wikiApiFetch(lang,{list:'search',srsearch:cleanTitle,srlimit:8}))?.query?.search||[]):[];
+            const allHits=hits.length?hits:fallbackHits;
+            if(!allHits.length)continue;
+
+            _activeWikiLang=lang;
+            const mainHit=allHits[0];
+            const pageData=await wikiApiFetch(lang,{
+                titles:mainHit.title,
+                prop:'extracts|revisions|pageimages|info',
+                exintro:'1',
+                explaintext:'1',
+                rvprop:'content',
+                rvslots:'main',
+                piprop:'thumbnail',
+                pithumbsize:320,
+                inprop:'url'
+            });
+            if(seq!==_wikiFetchSeq)return;
+
+            const pagesObj=pageData?.query?.pages||{};
+            const mainPage=Object.values(pagesObj)[0];
+            if(!mainPage||mainPage.missing!==undefined)continue;
+
+            const extractText=String(mainPage.extract||'').trim();
+            const wikitext=mainPage?.revisions?.[0]?.slots?.main?.['*']||mainPage?.revisions?.[0]?.['*']||'';
+            const facts=extractInfoboxOrTextFacts(wikitext,extractText,fullItem);
+            const rawPeople=extractCastAndCharacters(wikitext,extractText,cleanTitle);
+            const peopleWithThumbs=await enrichCastThumbnailsFromWiki(lang,rawPeople);
+            if(seq!==_wikiFetchSeq)return;
+
+            renderWikiCastStories(peopleWithThumbs,`${peopleWithThumbs.length} item(ns)`);
+            renderWikiMetaList(facts,mainPage.fullurl||`https://${lang}.wikipedia.org/wiki/${encodeURIComponent(mainPage.title.replace(/\s+/g,'_'))}`,mainPage.title);
+
+            const relatedHits=allHits.slice(1,8);
+            let relatedThumbMap=new Map();
+            if(relatedHits.length){
+                try{
+                    const relPagesRes=await wikiApiFetch(lang,{
+                        titles:relatedHits.map(h=>h.title).join('|'),
+                        prop:'pageimages|info',
+                        piprop:'thumbnail',
+                        pithumbsize:240,
+                        inprop:'url'
+                    });
+                    Object.values(relPagesRes?.query?.pages||{}).forEach(rp=>{
+                        if(rp?.title){
+                            relatedThumbMap.set(rp.title.toLowerCase(),{thumb:rp.thumbnail?.source||'',fullurl:rp.fullurl||''});
+                        }
+                    });
+                }catch(_){}
+            }
+            if(seq!==_wikiFetchSeq)return;
+
+            const relatedArticles=relatedHits.map(h=>{
+                const info=relatedThumbMap.get((h.title||'').toLowerCase())||{};
+                return{
+                    title:h.title,
+                    snippet:stripHtmlTags(h.snippet)||'Artigo relacionado',
+                    thumb:info.thumb||'',
+                    fullurl:info.fullurl||''
+                };
+            });
+            renderWikiRelatedArticles(relatedArticles);
+            return;
+        }catch(err){
+            console.warn('Wiki API error:',err);
+        }
+    }
+
+    if(seq!==_wikiFetchSeq)return;
+    renderWikiCastStories([],'Sem dados');
+    renderWikiMetaList(
+        fullItem?.overview?[{label:'Sinopse',value:fullItem.overview}]:[],
+        `https://pt.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(cleanTitle)}`,
+        `Pesquisar "${cleanTitle}" na Wikipédia`
+    );
+    renderWikiRelatedArticles([]);
+}
+
+function buildWikiSmartQuery(){
+    const title=(currentDetailTitle||currentItemFullData?.name||'').trim();
+    const prov=providerData[currentItemFullData?.provider||currentProvider]?.name||'';
+    return `${title} ${prov}`.trim();
+}
+
+function openWikiSmartSearch(engine){
+    const rawQ=buildWikiSmartQuery();
+    if(!rawQ)return;
+    const q=encodeURIComponent(rawQ);
+    const urls={
+        wikipedia:`https://pt.wikipedia.org/wiki/Special:Search?search=${q}`,
+        google:`https://www.google.com/search?q=${q}`,
+        duckduckgo:`https://duckduckgo.com/?q=${q}`,
+        bing:`https://www.bing.com/search?q=${q}`,
+        youtube:`https://www.youtube.com/results?search_query=${q}`,
+        brave:`https://search.brave.com/search?q=${q}`
+    };
+    const target=urls[engine];
+    if(target)window.open(target,'_blank','noopener,noreferrer');
+}
+// --- END WIKIPEDIA API INTEGRATION ---
+
+async function openDetailModal(title,img,desc,item=null){
+    if(!enforceLegalGate())return;
+    clearPlayerPath();
+    updateQuotaCounterUI();
+    document.getElementById('episodePrevBtn')?.classList.remove('visible');
+    document.getElementById('episodeNextBtn')?.classList.remove('visible');
+    currentDetailTitle=title;currentDetailImg=img;
+    let full=getFullEntry(item)||item||{name:title,img,status:desc,provider:currentProvider,type:'series'};
+
+    document.getElementById('detailModalTitle').textContent=title;
+    document.getElementById('detailModal').classList.remove('hidden');
+    document.body.style.overflow='hidden';
+    resetWikiModalSections(title);
+
+    setMediaLoading(true,'Carregando detalhes TMDB...');
+    try{
+        full=await fetchTmdbFullDetails(full);
+    }catch(e){
+        console.warn('Falha ao detalhar TMDB:',e);
+    }finally{
+        setMediaLoading(false);
+    }
+
+    currentDetailTitle=full.name||title;
+    currentDetailImg=full.img||img;
+    currentItemFullData=full;
+    loadWikipediaContentForDetail(currentDetailTitle,full);
+
+    const isMovie=full.type==='movies';
+    updateDetailLayoutForType(isMovie);
+
+    const platLabel=document.getElementById('detailPlatformLabel');
+    if(platLabel){
+        const provs=(full.providersList&&full.providersList.length)?full.providersList.join(', '):(providerData[full.provider]?.name||(isMovie?'Filme':'Série'));
+        platLabel.textContent=`${provs} · ${isMovie?'Filme':'Série'}`;
+    }
+    const ovEl=document.getElementById('detailOverviewText');
+    if(ovEl){
+        if(full.overview){ovEl.textContent=full.overview;ovEl.classList.remove('hidden')}
+        else ovEl.classList.add('hidden');
+    }
+
+    activePlaybackAudioMode='dublado';
+    activeEpisodeKey=1;
+    const ls=document.getElementById('languageSelect');if(ls)ls.value='dublado';
+
+    currentSeasonsData=full.seasons||{};
+    const progFromCard=(item&&item._progress)||null;
+    const prog=progFromCard||getProgressEntry(full,currentDetailTitle);
+    if(prog&&!prog.completed){
+        if(prog.audioMode==='legendado'||prog.audioMode==='dublado'){
+            if(ls)ls.value=prog.audioMode;
+            activePlaybackAudioMode=prog.audioMode;
+        }
+        if(!isMovie&&prog.season!=null&&currentSeasonsData[prog.season]){
+            activeSeason=Number(prog.season);
+        }else{
+            const sKeys=Object.keys(currentSeasonsData).map(Number).sort((a,b)=>a-b);
+            activeSeason=sKeys[0]||1;
+        }
+        activeEpisodeKey=(!isMovie&&prog.episode!=null)?Number(prog.episode):1;
+    }else{
+        const sKeys=Object.keys(currentSeasonsData).map(Number).sort((a,b)=>a-b);
+        activeSeason=sKeys[0]||1;
+        activeEpisodeKey=1;
+    }
+
+    document.getElementById('detailModalTitle').textContent=currentDetailTitle;
+    updateFavoriteUI();
+    updateFullscreenIcon();
+    renderSuggestions();
+
+    const tmdbId=full.tmdbId||parseTmdbIdFromDTag(full._dTag);
+    if(!isMovie){
+        renderSeasonsTabBar();
+        renderDetailEpisodesUI();
+        if(tmdbId){
+            fetchTmdbSeasonEpisodes(tmdbId,activeSeason).then(epMap=>{
+                if(epMap&&currentSeasonsData[activeSeason]){
+                    currentSeasonsData[activeSeason].episodes=epMap;
+                    renderDetailEpisodesUI();
+                }
+            });
+        }
+    }
+
+    const trailerUrl=await resolveTrailerEmbedUrl(tmdbId,isMovie,currentDetailTitle);
+    loadTrailerIntoPlayer(trailerUrl);
+}
+
+function renderSeasonsTabBar(){
+    const tb=document.getElementById('seasonsTabBar');if(!tb)return;
+    const keys=Object.keys(currentSeasonsData||{}).map(Number).sort((a,b)=>a-b);
+    tb.innerHTML=keys.map(s=>`<button type="button" onclick="changeSeason(${s})" class="shrink-0 px-4 py-2 text-xs font-bold rounded-xl border ${s===Number(activeSeason)?'bg-secondary text-white border-secondary':'bg-white/5 text-gray-300 border-white/10'}">${currentSeasonsData[s]?.name||('Temp. '+s)}</button>`).join('')||'<span class="text-xs text-gray-400">Nenhuma</span>';
+}
+function renderDetailEpisodesUI(){
+    const c=document.getElementById('episodesContainer'),l=document.getElementById('episodesCountLabel');if(!c)return;
+    const eps=currentSeasonsData[activeSeason]?.episodes||{};
+    const keys=Object.keys(eps).map(Number).sort((a,b)=>a-b);
+    if(l)l.textContent=keys.length+' ep(s)';
+    c.innerHTML=keys.map((ep,i)=>{
+        const epTitle=eps[ep]?.name||`Episódio ${ep}`;
+        const active=ep===Number(activeEpisodeKey)||(activeEpisodeKey==null&&i===0);
+        return `<button type="button" title="${epTitle.replace(/"/g,'&quot;')}" onclick="selectEpisode(${ep},this)" class="ep-btn w-12 h-12 rounded-xl ${active?'bg-white text-gray-900 shadow-md':'bg-white/10 text-white'} font-bold text-sm shrink-0">${ep}</button>`;
+    }).join('')||'<p class="text-xs text-gray-400">Nenhum</p>';
+}
+async function selectEpisode(ep,btn){
+    if(!enforceLegalGate())return;
+    if(!enforceMonthlyQuotaOrBlock())return;
+    activeEpisodeKey=Number(ep);
+    document.querySelectorAll('#episodesContainer .ep-btn').forEach(b=>b.className='ep-btn w-12 h-12 rounded-xl bg-white/10 text-white font-bold text-sm shrink-0');
+    if(btn)btn.className='ep-btn w-12 h-12 rounded-xl bg-white text-gray-900 font-bold text-sm shrink-0 shadow-md';
+    const tmdbId=currentItemFullData?.tmdbId||parseTmdbIdFromDTag(currentItemFullData?._dTag);
+    loadEmbedIntoPlayer(tmdbId,false,activeSeason,activeEpisodeKey,activePlaybackAudioMode);
+    await recordWatchingProgress(true);
+}
+async function changeSeason(s){
+    if(!enforceLegalGate())return;
+    if(!enforceMonthlyQuotaOrBlock())return;
+    activeSeason=Number(s);
+    activeEpisodeKey=1;
+    renderSeasonsTabBar();
+    renderDetailEpisodesUI();
+    const tmdbId=currentItemFullData?.tmdbId||parseTmdbIdFromDTag(currentItemFullData?._dTag);
+    if(tmdbId){
+        fetchTmdbSeasonEpisodes(tmdbId,activeSeason).then(epMap=>{
+            if(epMap&&currentSeasonsData[activeSeason]){
+                currentSeasonsData[activeSeason].episodes=epMap;
+                renderDetailEpisodesUI();
+            }
+        });
+        loadEmbedIntoPlayer(tmdbId,false,activeSeason,1,activePlaybackAudioMode);
+    }
+    await recordWatchingProgress(true);
+}
+async function switchPlaybackAudioMode(v){
+    activePlaybackAudioMode=v;
+    if(isShowingTrailer)return;
+    if(!enforceMonthlyQuotaOrBlock())return;
+    updateAudioBadge(v);
+    const isMovie=currentItemFullData?.type==='movies';
+    const tmdbId=currentItemFullData?.tmdbId||parseTmdbIdFromDTag(currentItemFullData?._dTag);
+    loadEmbedIntoPlayer(tmdbId,isMovie,activeSeason,activeEpisodeKey,activePlaybackAudioMode);
+    await recordWatchingProgress(true);
+}
+function updateAudioBadge(v){
+    const e=document.getElementById('audioBadge');
+    if(!e)return;
+    if(v==='trailer'){e.textContent='[Trailer]';return}
+    e.textContent=v==='legendado'?'[Legendado]':'[Dublado]';
+}
+
+function isTitleSaved(t){return savedTitles.some(i=>i.name===t)}
+async function toggleFavorite(){
+    if(!currentDetailTitle)return;
+    if(isTitleSaved(currentDetailTitle))savedTitles=savedTitles.filter(i=>i.name!==currentDetailTitle);
+    else{
+        const t=currentItemFullData?.type==='movies'?'Filme':'Série';
+        savedTitles.unshift({
+            tmdbId:currentItemFullData?.tmdbId||null,
+            _dTag:currentItemFullData?._dTag||null,
+            name:currentDetailTitle,
+            type:t,
+            img:currentDetailImg,
+            provider:currentItemFullData?.provider||currentProvider,
+            savedAt:Date.now()
+        });
+    }
+    updateFavoriteUI();renderSavedModalList();
+    if(window.syncUserMetaToNetwork)await window.syncUserMetaToNetwork({saved:savedTitles,history:historyTitles,progress:Object.values(progressMap),legalTerms:legalAcceptanceRecord});
+}
+function updateFavoriteUI(){const ic=document.getElementById('favoriteIcon'),tx=document.getElementById('favoriteText');const s=isTitleSaved(currentDetailTitle);if(ic)ic.className=s?'fa-solid fa-star text-yellow-400':'fa-regular fa-star';if(tx)tx.textContent=s?'Salvo':'Favorito'}
+function renderSavedModalList(){
+    const c=document.getElementById('savedItemsList');if(!c)return;
+    if(!isUserLoggedIn()){c.innerHTML='<p class="text-xs text-gray-400 text-center py-6">Login no Social para sincronizar.</p>';return}
+    c.innerHTML=savedTitles.length?savedTitles.map(i=>{
+        const itemJson=JSON.stringify({tmdbId:i.tmdbId||null,_dTag:i._dTag||null,name:i.name,img:i.img||'',type:i.type==='Filme'?'movies':'series',provider:i.provider||currentProvider}).replace(/'/g,'&#39;');
+        return `<div class="flex gap-3 p-2 hover:bg-gray-50 rounded-xl cursor-pointer" onclick='openDetailModal(${JSON.stringify(i.name)},${JSON.stringify(i.img)},${JSON.stringify(i.type)},${itemJson})'><div class="w-14 aspect-[2/3] rounded-lg overflow-hidden bg-gray-100"><img src="${i.img}" class="w-full h-full object-cover"></div><div><p class="text-xs font-semibold truncate">${i.name}</p><p class="text-[11px] text-secondary">${i.type||''}</p></div></div>`;
+    }).join(''):'<p class="text-xs text-gray-400 text-center py-6">Nenhum salvo.</p>';
+}
+function renderHistoryModalList(){
+    const c=document.getElementById('historyItemsList');if(!c)return;
+    if(!isUserLoggedIn()){c.innerHTML='<p class="text-xs text-gray-400 text-center py-6">Login no Social para sincronizar.</p>';return}
+    if(!historyTitles.length){c.innerHTML='<p class="text-xs text-gray-400 text-center py-6">Nenhum histórico.</p>';return}
+    c.innerHTML=historyTitles.map(i=>{
+        const prog=i.progress||getProgressEntry({name:i.name,provider:i.provider,_dTag:i._dTag},i.name);
+        let sub=i.type==='movies'?'Filme':(i.type==='series'?'Série':(i.type||''));
+        if(prog&&!prog.completed&&(prog.season||prog.episode)){
+            const epPart=prog.season!=null&&prog.episode!=null?`T${prog.season}E${prog.episode}`:'';
+            sub=`Continuar · ${epPart}`;
+        }
+        const itemJson=JSON.stringify({tmdbId:i.tmdbId||null,name:i.name,img:i.img||'',type:i.type||'series',provider:i.provider||currentProvider,_dTag:i._dTag||null}).replace(/'/g,'&#39;');
+        return `<div class="flex gap-3 p-2 hover:bg-gray-50 rounded-xl cursor-pointer" onclick='openDetailModal(${JSON.stringify(i.name)},${JSON.stringify(i.img||"")},${JSON.stringify(sub)},${itemJson})'><div class="w-14 aspect-[2/3] rounded-lg overflow-hidden bg-gray-100 relative">${i.img?`<img src="${i.img}" class="w-full h-full object-cover">`:''}</div><div class="min-w-0 flex-1"><p class="text-xs font-semibold truncate">${i.name}</p><p class="text-[11px] ${prog&&!prog.completed?'text-secondary font-semibold':'text-gray-400'}">${sub}</p></div></div>`;
+    }).join('');
+}
+
+function getProgressListForContinue(){
+    const list=[];const seen=new Set();
+    const pushFrom=(p)=>{
+        if(!p||!p.name||p.completed)return;
+        const key=(p._dTag||'')+'|'+(p.provider||'')+'|'+p.name;if(seen.has(key))return;seen.add(key);
+        let light=null;
+        if(p._dTag&&window.__lpMediaIndex)light=window.__lpMediaIndex[p._dTag]||null;
+        if(!light&&p.provider&&p.name)light=window.__lpMediaIndex?.['name:'+p.provider+'|'+p.name]||null;
+        const provider=p.provider||currentProvider,type=p.type||'series';
+        const ep=(p.season!=null&&p.episode!=null)?` · T${p.season}E${p.episode}`:'';
+        list.push({
+            tmdbId:p.tmdbId||(light&&light.tmdbId)||parseTmdbIdFromDTag(p._dTag),
+            name:p.name,
+            img:(light&&light.img)||p.img||'',
+            status:'Continuar'+ep,
+            badge:'Continuar',
+            type,
+            provider,
+            _dTag:p._dTag||(light&&light._dTag)||null,
+            _progress:p
+        });
+    };
+    Object.values(progressMap||{}).forEach(pushFrom);
+    (historyTitles||[]).forEach(h=>{if(h&&h.progress)pushFrom({tmdbId:h.tmdbId,name:h.name,img:h.img,provider:h.provider,type:h.type,_dTag:h._dTag,...h.progress,updatedAt:h.viewedAt||h.progress.updatedAt})});
+    list.sort((a,b)=>((b._progress&&b._progress.updatedAt)||0)-((a._progress&&a._progress.updatedAt)||0));
+    return list;
+}
+
+let tmdbSearchResults=[];
+async function searchTmdbCatalog(query){
+    const q=(query||'').trim();
+    if(!q){tmdbSearchResults=[];renderCatalog();return}
+    try{
+        const res=await tmdbFetch('/search/multi',{query:q,include_adult:'false',page:1},'catalog');
+        tmdbSearchResults=(res.results||[])
+            .filter(r=>(r.media_type==='tv'||r.media_type==='movie')&&isTmdbItemReleased(r,r.media_type==='movie'?'movies':'series'))
+            .map(r=>{
+                const entry=mapTmdbItemToEntry(r,r.media_type==='movie'?'movies':'series',currentProvider);
+                storeFullEntry(entry);
+                return lightCatalogEntry(entry);
+            });
+    }catch(e){
+        console.warn('Busca TMDB:',e);
+        tmdbSearchResults=[];
+    }
+    renderCatalog();
+}
+
+function getFilteredCatalogItems(){
+    if(catalogMode==='continue'){
+        let items=getProgressListForContinue().filter(i=>!i.provider||i.provider===currentProvider);
+        if(searchQuery.trim()){const q=searchQuery.toLowerCase();items=items.filter(i=>i.name.toLowerCase().includes(q))}
+        return items;
+    }
+    if(searchQuery.trim()){
+        const q=searchQuery.toLowerCase();
+        const data=providerData[currentProvider]||providerData.anime;
+        const mixedLocal=interleaveMixedItems(data.movies||[],data.series||[]);
+        const local=mixedLocal.filter(i=>i.name.toLowerCase().includes(q));
+        const seen=new Set(local.map(x=>x._dTag||x.name));
+        const merged=[...local];
+        tmdbSearchResults.forEach(r=>{const k=r._dTag||r.name;if(!seen.has(k)){seen.add(k);merged.push(r)}});
+        return merged;
+    }
+    const data=providerData[currentProvider]||providerData.anime;
+    return interleaveMixedItems(data.movies||[],data.series||[]);
+}
+
+function performTmdbOrExternalSearch(){
+    const q=searchQuery.trim();if(!q||catalogMode==='continue')return;
+    searchTmdbCatalog(q);
+}
+
+function renderCatalog(){
+    if(catalogLoading){renderSkeletonGrid();return}
+    const data=providerData[currentProvider]||providerData.anime,items=getFilteredCatalogItems();
+    const ct=document.getElementById('catalogTitle'),lk=document.getElementById('externalAcervoLink'),g=document.getElementById('contentGrid');
+    if(ct)ct.textContent=catalogMode==='continue'?`Continuar · ${data.name}`:`Conteúdos · ${data.name}`;
+    if(lk)lk.href=data.url;if(!g)return;
+    document.getElementById('catalogPagination')?.remove();document.getElementById('catalogFullLink')?.remove();
+    if(!items.length){
+        if(catalogMode==='continue'){g.innerHTML='<div class="col-span-full py-10 text-center text-gray-400 text-sm">Nenhum título em andamento.<br>Comece a assistir para aparecer aqui.</div>';return}
+        if(searchQuery.trim())g.innerHTML=`<div class="col-span-full py-10 text-center text-gray-400 text-sm">Nenhum resultado encontrado para "${searchQuery}".</div>`;
+        else g.innerHTML='<div class="col-span-full py-10 text-center text-gray-400 text-sm">Nenhum título publicado neste catálogo.</div>';
+        return;
+    }
+    const totalPages=Math.max(1,Math.ceil(items.length/ITEMS_PER_PAGE));
+    if(catalogPage>totalPages)catalogPage=totalPages;if(catalogPage<1)catalogPage=1;
+    const start=(catalogPage-1)*ITEMS_PER_PAGE,pageItems=items.slice(start,start+ITEMS_PER_PAGE);
+    g.innerHTML=pageItems.map(item=>{
+        const j=JSON.stringify(item).replace(/'/g,'&#39;');
+        return`<div class="content-card" onclick='openDetailModal(${JSON.stringify(item.name)},${JSON.stringify(item.img)},${JSON.stringify(item.status||"")},${j})'><div class="content-thumb shadow-sm"><img src="${item.img}" alt="" loading="lazy">${item.badge?`<span class="absolute bottom-2 left-2 bg-black/70 text-white text-[10px] px-1.5 py-0.5 rounded">${item.badge}</span>`:''}</div><p class="text-xs font-semibold mt-2 truncate">${item.name}</p><p class="text-[11px] text-gray-400">${item.status||''}</p></div>`;
+    }).join('');
+    if(totalPages>1){
+        const pag=document.createElement('div');pag.id='catalogPagination';pag.className='flex flex-wrap items-center justify-center gap-1 mt-6 pt-4 border-t border-gray-200 select-none';
+        const prevBtn=document.createElement('button');prevBtn.type='button';prevBtn.className=`px-3 py-2 text-sm rounded-lg ${catalogPage<=1?'text-gray-300 cursor-default':'text-secondary hover:bg-violet-50 font-medium'}`;prevBtn.innerHTML='<i class="fa-solid fa-chevron-left text-xs mr-1"></i>Anterior';prevBtn.disabled=catalogPage<=1;if(catalogPage>1)prevBtn.onclick=()=>{catalogPage--;renderCatalog();window.scrollTo({top:g.offsetTop-80,behavior:'smooth'})};pag.appendChild(prevBtn);
+        const windowSize=2;let startPage=Math.max(1,catalogPage-windowSize),endPage=Math.min(totalPages,catalogPage+windowSize);
+        if(catalogPage<=windowSize+1)endPage=Math.min(totalPages,windowSize*2+1);if(catalogPage>=totalPages-windowSize)startPage=Math.max(1,totalPages-windowSize*2);
+        if(startPage>1){const b=document.createElement('button');b.type='button';b.className='w-9 h-9 text-sm rounded-lg text-gray-700 hover:bg-gray-100 font-medium';b.textContent='1';b.onclick=()=>{catalogPage=1;renderCatalog();window.scrollTo({top:g.offsetTop-80,behavior:'smooth'})};pag.appendChild(b);if(startPage>2){const dots=document.createElement('span');dots.className='px-1 text-gray-400 text-sm';dots.textContent='…';pag.appendChild(dots)}}
+        for(let p=startPage;p<=endPage;p++){const b=document.createElement('button');b.type='button';const isActive=p===catalogPage;b.className=isActive?'w-9 h-9 text-sm rounded-lg bg-secondary text-white font-bold shadow-sm':'w-9 h-9 text-sm rounded-lg text-gray-700 hover:bg-gray-100 font-medium';b.textContent=String(p);if(!isActive)b.onclick=(function(page){return function(){catalogPage=page;renderCatalog();window.scrollTo({top:g.offsetTop-80,behavior:'smooth'})}})(p);pag.appendChild(b)}
+        if(endPage<totalPages){if(endPage<totalPages-1){const dots=document.createElement('span');dots.className='px-1 text-gray-400 text-sm';dots.textContent='…';pag.appendChild(dots)}const b=document.createElement('button');b.type='button';b.className='w-9 h-9 text-sm rounded-lg text-gray-700 hover:bg-gray-100 font-medium';b.textContent=String(totalPages);b.onclick=()=>{catalogPage=totalPages;renderCatalog();window.scrollTo({top:g.offsetTop-80,behavior:'smooth'})};pag.appendChild(b)}
+        const nextBtn=document.createElement('button');nextBtn.type='button';nextBtn.className=`px-3 py-2 text-sm rounded-lg ${catalogPage>=totalPages?'text-gray-300 cursor-default':'text-secondary hover:bg-violet-50 font-medium'}`;nextBtn.innerHTML='Próxima<i class="fa-solid fa-chevron-right text-xs ml-1"></i>';nextBtn.disabled=catalogPage>=totalPages;if(catalogPage<totalPages)nextBtn.onclick=()=>{catalogPage++;renderCatalog();window.scrollTo({top:g.offsetTop-80,behavior:'smooth'})};pag.appendChild(nextBtn);
+        const info=document.createElement('div');info.className='w-full text-center text-[11px] text-gray-400 mt-2';info.textContent=`Página ${catalogPage} de ${totalPages} · ${items.length} título(s)`;pag.appendChild(info);
+        g.parentNode.insertBefore(pag,g.nextSibling);
+    }
+    if(catalogPage===totalPages&&catalogMode!=='continue'){
+        const url=data.url||'https://www.themoviedb.org',platform=data.name||'conteúdos';
+        const full=document.createElement('div');full.id='catalogFullLink';full.className='mt-6 pt-4 border-t border-gray-200 flex justify-center';
+        full.innerHTML=`<a href="${url}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-secondary text-white text-sm font-bold shadow-sm hover:opacity-90 transition"><i class="fa-solid fa-tv"></i> Ver todo o catálogo · ${platform} <i class="fa-solid fa-arrow-up-right-from-square text-xs opacity-80"></i></a>`;
+        (document.getElementById('catalogPagination')||g).parentNode.insertBefore(full,(document.getElementById('catalogPagination')||g).nextSibling);
+    }
+}
+
+function handleSearchInput(v){
+    searchQuery=v;
+    catalogPage=1;
+    document.getElementById('clearSearchBtn')?.classList.toggle('hidden',!v.trim());
+    clearTimeout(_searchDebounce);
+    if(!v.trim()){
+        tmdbSearchResults=[];
+        renderCatalog();
+        return;
+    }
+    renderCatalog();
+    _searchDebounce=setTimeout(()=>searchTmdbCatalog(v),400);
+}
+function clearSearch(){document.getElementById('searchInput').value='';searchQuery='';tmdbSearchResults=[];catalogPage=1;document.getElementById('clearSearchBtn')?.classList.add('hidden');renderCatalog()}
+function setCatalogMode(mode){
+    if(mode!=='series'&&mode!=='continue')mode='series';
+    catalogMode=mode;if(mode==='series')currentMediaType='series';
+    const active='px-3 py-1 text-xs font-bold rounded-lg bg-secondary text-white',idle='px-3 py-1 text-xs font-bold rounded-lg text-gray-600';
+    const bs=document.getElementById('btnSeries'),bc=document.getElementById('btnContinue');
+    if(bs)bs.className=mode==='series'?active:idle;if(bc)bc.className=mode==='continue'?active:idle;
+    catalogPage=1;updateSearchEnginesHint();renderCatalog();
+}
+async function selectProvider(el,k){
+    if(!isAvailableProvider(k))return;
+    document.querySelectorAll('#providerList .provider-card').forEach(c=>{c.classList.remove('active');c.setAttribute('aria-selected','false')});
+    el.classList.add('active');
+    el.setAttribute('aria-selected','true');
+    currentProvider=k;
+    catalogPage=1;
+    updateSearchEnginesHint();
+    if(!providerData[k].loaded){
+        catalogLoading=true;
+        renderSkeletonGrid();
+        setNetworkStatus(`<i class="fa-solid fa-spinner fa-spin text-secondary"></i><span>Carregando ${providerData[k].name} via TMDB...</span>`);
+        await fetchTmdbProviderCatalog(k);
+        catalogLoading=false;
+    }
+    const total=(providerData[k].series.length+providerData[k].movies.length);
+    if(total){
+        setNetworkStatus(`<span class="text-gray-500">${total} título(s) disponíveis · ${providerData[k].name} (TMDB)</span>`);
+    }
+    renderCatalog();
+    rebuildBannerFromCatalog();
+}
+function setNetworkStatus(html){const el=document.getElementById('networkStatus');if(el)el.innerHTML=html}
+function applyUserMeta(meta){
+    if(!meta)return;
+    if(Array.isArray(meta.saved))savedTitles=meta.saved;
+    if(Array.isArray(meta.history))historyTitles=meta.history;
+    if(Array.isArray(meta.progress)){progressMap={};meta.progress.forEach(p=>{if(!p||!p.name)return;progressMap[progressKeyFromItem(p,p.name)]=p})}
+    if(meta.legalTerms&&meta.legalTerms.accepted===true&&meta.legalTerms.version===LEGAL_TERMS_VERSION){
+        legalAcceptanceRecord=meta.legalTerms;
+    }
+    renderSavedModalList();renderHistoryModalList();if(catalogMode==='continue')renderCatalog();
+    updateLegalTermsUI();
+    ensureFirstSeenRecord();
+    updateQuotaCounterUI();
+}
+
+async function initTmdbCatalogs(){
+    catalogLoading=true;
+    renderSkeletonGrid();
+    await fetchTmdbProviderCatalog(currentProvider);
+    catalogLoading=false;
+    const total=(providerData[currentProvider].series.length+providerData[currentProvider].movies.length);
+    if(total){
+        setNetworkStatus(`<span class="text-gray-500">${total} título(s) disponíveis · ${providerData[currentProvider].name} (TMDB)</span>`);
+    }
+    renderCatalog();
+    rebuildBannerFromCatalog();
+    tryOpenSharedContent();
+    Object.keys(providerData).forEach(k=>{if(k!==currentProvider)fetchTmdbProviderCatalog(k).catch(()=>{})});
+}
+
+loadSessionFromNostr();
+loadSessionAvatar();
+ensureFirstSeenRecord();
+startMonthlyQuotaMeter();
+updateLegalTermsUI();
+renderSkeletonGrid();
+rebuildBannerFromCatalog();
+updateSearchEnginesHint();
+initTmdbCatalogs();
+window.applyUserMeta=applyUserMeta;
+</script>
+
+<script type="module">
+import * as NostrTools from 'https://esm.sh/nostr-tools@2.10.4';
+import { hexToBytes } from 'https://esm.sh/@noble/hashes@1.4.0/utils';
+
+const RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.nostr.band','wss://relay.primal.net'];
+const STREAM_KIND=30078,USER_META_D='loreplay-stream-usermeta-v1';
+const pool=new NostrTools.SimplePool();
+const LEVEL_ORDER={diamante:4,ouro:3,plata:2,bronze:1};
+const SLOT_SELECTOR='[data-lp-slot]',EMPTY_LABEL='Espaço disponível';
+
+function normalizeHexKey(raw){if(!raw)return null;let s=String(raw).trim();if(s.startsWith('nsec1')){try{const d=NostrTools.nip19.decode(s);if(d.type==='nsec'&&d.data instanceof Uint8Array)return Array.from(d.data).map(b=>b.toString(16).padStart(2,'0')).join('')}catch{return null}}return s.toLowerCase().replace(/^0x/,'')}
+function getSession(){try{const p=JSON.parse(localStorage.getItem('nostr_session')||'null');if(!p)return null;const hex=normalizeHexKey(p.privateKeyHex||p.nsec||p.privateKey);if(!hex||!p.pubkey)return null;return{privateKeyHex:hex,privateKey:hexToBytes(hex),pubkey:p.pubkey}}catch{return null}}
+
+async function deriveUserKey(privateKeyHex){const enc=new TextEncoder();const km=await crypto.subtle.importKey('raw',enc.encode(privateKeyHex),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt:enc.encode('loreplay-stream-usermeta-v1'),iterations:100000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function encryptUserMeta(obj,privateKeyHex){const key=await deriveUserKey(privateKeyHex);const iv=crypto.getRandomValues(new Uint8Array(12));const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(obj)));const packed=new Uint8Array(iv.length+cipher.byteLength);packed.set(iv,0);packed.set(new Uint8Array(cipher),iv.length);let bin='';packed.forEach(b=>bin+=String.fromCharCode(b));return btoa(bin)}
+async function decryptUserMeta(b64,privateKeyHex){const key=await deriveUserKey(privateKeyHex);const bin=atob(b64);const packed=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)packed[i]=bin.charCodeAt(i);const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:packed.slice(0,12)},key,packed.slice(12));return JSON.parse(new TextDecoder().decode(plain))}
+async function publishToRelays(ev){const results=await Promise.allSettled(pool.publish(RELAYS,ev));if(!results.some(r=>r.status==='fulfilled'))throw new Error('Nenhum relay aceitou')}
+
+function parseCampaignFromEvent(ev){try{const data=JSON.parse(ev.content||'{}');if(!data||data.app!=='MarketAds'||data.type!=='ads')return null;const getTag=name=>{const t=(ev.tags||[]).find(x=>x[0]===name);return t?t[1]:''};const status=data.status||getTag('status')||'';if(status&&status!=='published')return null;return{id:data.id||getTag('d')||ev.id,title:data.title||'Destaque',desc:data.desc||'',imageUrl:data.imageUrl||getTag('image')||getTag('r')||'',link:data.adLink||'',level:(data.level||getTag('level')||'bronze').toLowerCase(),timeLeft:typeof data.timeLeft==='number'?data.timeLeft:null,created_at:data.created_at||ev.created_at||0}}catch{return null}}
+function isCampaignActive(item){if(typeof item.timeLeft==='number'&&item.timeLeft<=0)return false;return true}
+async function fetchNetworkCampaigns(limit=40){try{const events=await pool.querySync(RELAYS,{kinds:[1],'#t':['marketads'],limit:100});const list=[];const seen=new Set();(events||[]).sort((a,b)=>(b.created_at||0)-(a.created_at||0)).forEach(ev=>{const tags=ev.tags||[];const ok=tags.some(t=>t[0]==='t'&&t[1]==='ads-published')||tags.some(t=>t[0]==='status'&&t[1]==='published');const item=parseCampaignFromEvent(ev);if(!item||!ok||!isCampaignActive(item))return;const key=String(item.id);if(seen.has(key))return;seen.add(key);list.push(item)});list.sort((a,b)=>{const la=LEVEL_ORDER[a.level]||0,lb=LEVEL_ORDER[b.level]||0;if(lb!==la)return lb-la;return(b.created_at||0)-(a.created_at||0)});return list.slice(0,limit)}catch(e){console.error(e);return[]}}
+function normalizeExternalLink(raw){const link=String(raw||'').trim();if(!link)return'';if(/^https?:\/\//i.test(link))return link;if(/^\/\//.test(link))return'https:'+link;if(link.startsWith('/'))return window.location.origin+link;if(/^[a-z0-9.-]+\.[a-z]{2,}/i.test(link))return'https://'+link;return window.location.origin+'/'+link.replace(/^\.\//,'')}
+function paintSlot(el,item){el.classList.add('is-ready');el.innerHTML='';const finalLink=normalizeExternalLink(item.link);const body=document.createElement(finalLink?'a':'div');body.className='lp-slot-body';if(finalLink){body.href=finalLink;body.target='_blank';body.rel='noopener noreferrer';body.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();window.open(finalLink,'_blank','noopener,noreferrer')})}const media=document.createElement('img');media.className='lp-slot-media';media.alt=item.title||'Destaque';media.src=item.imageUrl||'https://via.placeholder.com/88x72/7c3aed/ffffff?text=LP';media.onerror=function(){this.src='https://via.placeholder.com/88x72/7c3aed/ffffff?text=LP'};const meta=document.createElement('div');meta.className='lp-slot-meta';const tag=document.createElement('span');tag.className='lp-slot-tag';tag.textContent=`Parceiro · ${(item.level||'').toString().toUpperCase()}`;const heading=document.createElement('span');heading.className='lp-slot-heading';heading.textContent=item.title||'Destaque';const text=document.createElement('span');text.className='lp-slot-text';text.textContent=item.desc||'';meta.appendChild(tag);meta.appendChild(heading);meta.appendChild(text);body.appendChild(media);body.appendChild(meta);el.appendChild(body)}
+function fillSlots(items){const slots=Array.from(document.querySelectorAll(SLOT_SELECTOR));if(!slots.length)return;if(!items.length){slots.forEach(s=>{s.classList.remove('is-ready');s.textContent=EMPTY_LABEL});return}slots.forEach((slot,index)=>paintSlot(slot,items[index%items.length]))}
+let cachedCampaigns=[];
+async function bootPartnerSlots(){cachedCampaigns=await fetchNetworkCampaigns(40);fillSlots(cachedCampaigns);setInterval(async()=>{cachedCampaigns=await fetchNetworkCampaigns(40);fillSlots(cachedCampaigns)},3*60*1000)}
+window.refreshPartnerSlots=()=>fillSlots(cachedCampaigns);
+
+async function syncUserMetaToNetwork(meta){
+  const session=getSession();if(!session)return false;
+  try{
+    const content=await encryptUserMeta({
+      v:1,
+      saved:meta.saved||[],
+      history:meta.history||[],
+      progress:meta.progress||[],
+      legalTerms:meta.legalTerms||null,
+      updatedAt:Date.now()
+    },session.privateKeyHex);
+    const signed=NostrTools.finalizeEvent({kind:STREAM_KIND,created_at:Math.floor(Date.now()/1000),tags:[['d',USER_META_D],['client','loreplay-streaming'],['t','user-meta']],content},session.privateKey);
+    await publishToRelays(signed);return true;
+  }catch(e){console.error(e);return false}
+}
+async function loadUserMetaFromNetwork(){
+  const session=getSession();if(!session)return null;
+  try{
+    const events=await pool.querySync(RELAYS,{kinds:[STREAM_KIND],authors:[session.pubkey],'#d':[USER_META_D],limit:5})||[];
+    events.sort((a,b)=>b.created_at-a.created_at);
+    for(const ev of events){try{return await decryptUserMeta(ev.content,session.privateKeyHex)}catch(_){}}
+  }catch(e){console.warn(e)}
+  return null;
+}
+
+window.syncUserMetaToNetwork=syncUserMetaToNetwork;
+bootPartnerSlots();
+(async()=>{const meta=await loadUserMetaFromNetwork();if(meta&&window.applyUserMeta)window.applyUserMeta(meta)})();
+</script>
+
+<script>
+(function lpAdblockGuard(){
+    if(window.__lpAdblockGuardInitialized)return;
+    window.__lpAdblockGuardInitialized=true;
+
+    const AD_HOST_PATTERNS=/doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.|googletagmanager\.com|googletagservices\.com|taboola\.com|outbrain\.com|revcontent\.com|propellerads\.com|popads\.net|exoclick\.com|juicyads\.com|adsterra\.com|hilltopads\.net/i;
+    const AD_ATTR_OR_CLASS_PATTERNS=/\b(ad-banner|ad_slot|adsense|ad-container|sponsored-ad|popup-ad)\b/i;
+    const ALLOWED_OPEN_HOSTS=/^(www\.)?(google\.com|duckduckgo\.com|bing\.com|youtube\.com|startpage\.com|search\.brave\.com|themoviedb\.org|netflix\.com|primevideo\.com|disneyplus\.com|crunchyroll\.com|play\.max\.com|globoplay\.globo\.com|tv\.apple\.com)$/i;
+
+    function isAdUrl(rawUrl){
+        if(!rawUrl)return false;
+        try{
+            const parsed=new URL(String(rawUrl),window.location.href);
+            return AD_HOST_PATTERNS.test(parsed.hostname)||AD_HOST_PATTERNS.test(parsed.href);
+        }catch(_){
+            return AD_HOST_PATTERNS.test(String(rawUrl));
+        }
+    }
+
+    function isAllowedNavigation(rawUrl){
+        if(!rawUrl)return false;
+        try{
+            const parsed=new URL(String(rawUrl),window.location.href);
+            if(parsed.origin===window.location.origin)return true;
+            return ALLOWED_OPEN_HOSTS.test(parsed.hostname);
+        }catch(_){
+            return false;
+        }
+    }
+
+    const nativeOpen=window.open.bind(window);
+    let userInitiatedAllowUntil=0;
+    document.addEventListener('pointerdown',()=>{
+        userInitiatedAllowUntil=Date.now()+1200;
+    },true);
+
+    window.open=function(url,target,features){
+        if(isAdUrl(url))return null;
+        const hasGesture=Date.now()<=userInitiatedAllowUntil;
+        if(!hasGesture&&!isAllowedNavigation(url))return null;
+        return nativeOpen(url,target,features);
+    };
+
+    const domObserver=new MutationObserver(mutations=>{
+        for(const m of mutations){
+            for(const node of m.addedNodes){
+                if(!(node instanceof Element))continue;
+                if(node.closest('[data-lp-slot]'))continue;
+                if(node.tagName==='SCRIPT'){
+                    const src=node.getAttribute('src')||'';
+                    if(isAdUrl(src)){node.remove();continue}
+                }
+                if(node.tagName==='IFRAME'){
+                    const src=node.getAttribute('src')||'';
+                    if(isAdUrl(src)){node.remove();continue}
+                }
+                const cls=`${node.id||''} ${node.className||''}`;
+                if(!node.classList.contains('lp-slot')&&AD_ATTR_OR_CLASS_PATTERNS.test(cls)&&!node.closest('#detailModal')){
+                    node.remove();
+                }
+            }
+        }
+    });
+    domObserver.observe(document.documentElement,{childList:true,subtree:true});
+
+    function detectExternalAdblocker(){
+        return new Promise(resolve=>{
+            const bait=document.createElement('div');
+            bait.className='adsbox ad-placement doubleclick ad-banner';
+            bait.style.cssText='position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;pointer-events:none;';
+            document.body.appendChild(bait);
+
+            const cleanupAndFinish=(blocked)=>{
+                bait.remove();
+                resolve(Boolean(blocked));
+            };
+
+            requestAnimationFrame(()=>{
+                const style=getComputedStyle(bait);
+                const hiddenByFilter=bait.offsetParent===null||bait.offsetHeight===0||style.display==='none'||style.visibility==='hidden';
+                if(hiddenByFilter)return cleanupAndFinish(true);
+
+                fetch('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',{mode:'no-cors',cache:'no-store'})
+                    .then(()=>cleanupAndFinish(false))
+                    .catch(()=>cleanupAndFinish(true));
+            });
+        });
+    }
+
+    function renderAdblockPromptBanner(isActive){
+        if(document.getElementById('lpAdblockGuardBar'))return;
+        const bar=document.createElement('div');
+        bar.id='lpAdblockGuardBar';
+        bar.style.cssText='position:fixed;bottom:14px;right:14px;z-index:60;max-width:360px;background:#111827;color:#f9fafb;border:1px solid rgba(124,58,237,.45);border-radius:14px;padding:12px 14px;box-shadow:0 12px 30px rgba(0,0,0,.25);font-size:12px;line-height:1.4;';
+        if(isActive){
+            bar.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;"><strong style="color:#c4b5fd;"><i class="fa-solid fa-shield-halved"></i> Proteção de anúncios ativa</strong><button type="button" id="lpCloseGuardBar" style="background:none;border:0;color:#9ca3af;cursor:pointer;font-size:13px;"><i class="fa-solid fa-xmark"></i></button></div><div style="color:#d1d5db;">Bloqueador detectado no navegador e guarda anti-popup ativo nesta página.</div>`;
+        }else{
+            bar.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;"><strong style="color:#fbbf24;"><i class="fa-solid fa-shield"></i> Ativar bloqueador no navegador</strong><button type="button" id="lpCloseGuardBar" style="background:none;border:0;color:#9ca3af;cursor:pointer;font-size:13px;"><i class="fa-solid fa-xmark"></i></button></div><div style="color:#d1d5db;margin-bottom:8px;">Navegadores não permitem ativar extensões automaticamente por código. Ative o escudo do navegador ou instale o <strong>uBlock Origin</strong> para bloquear pop-ups externos:</div><div style="display:flex;gap:8px;flex-wrap:wrap;"><a href="https://ublockorigin.com/" target="_blank" rel="noopener noreferrer" style="background:#7c3aed;color:#fff;text-decoration:none;padding:6px 10px;border-radius:8px;font-weight:700;font-size:11px;">Ver uBlock Origin</a><button type="button" id="lpRetryAdblockCheck" style="background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:8px;font-weight:600;font-size:11px;cursor:pointer;">Verificar de novo</button></div>`;
+        }
+        document.body.appendChild(bar);
+        bar.querySelector('#lpCloseGuardBar')?.addEventListener('click',()=>bar.remove());
+        bar.querySelector('#lpRetryAdblockCheck')?.addEventListener('click',async()=>{
+            bar.remove();
+            const recheck=await detectExternalAdblocker();
+            renderAdblockPromptBanner(recheck);
+        });
+    }
+
+    window.addEventListener('DOMContentLoaded',async()=>{
+        const hasAdblocker=await detectExternalAdblocker();
+        renderAdblockPromptBanner(hasAdblocker);
+    },{once:true});
+})();
+</script>
+</body>
+</html>
