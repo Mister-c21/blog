@@ -178,7 +178,7 @@ main{max-width:1400px}.desktop-stream-layout{grid-template-columns:1fr 340px;gap
 <button type="button" onclick="performSearch()" class="px-3 py-1.5 bg-gray-100 border-l border-gray-200 text-gray-500" title="Pesquisar"><i class="fa-solid fa-magnifying-glass"></i></button>
 </div></div>
 <div class="flex items-center gap-1">
-<span id="headerQuotaBadge" class="lp-quota-pill hidden md:inline-flex" title="Pontos e limite mensal de leitura">
+<span id="headerQuotaBadge" class="lp-quota-pill hidden md:inline-flex" title="Pontos LoreSocial e limite mensal de leitura">
 <i class="fa-solid fa-coins text-amber-500"></i><span id="headerPointsText">0 pts</span>
 <span class="opacity-40">·</span>
 <i class="fa-regular fa-hourglass-half"></i><span id="headerHoursText">0/200h</span>
@@ -475,25 +475,72 @@ const TYPE_LABELS={books:'Livro',mangas:'Mangá',manhua:'Manhua',manhwa:'Manhwa'
 const VOLUME_TYPES=new Set(['mangas','manhua','manhwa','hq','webtoon','lightnovels']);
 const PLATFORM_TERMS_STORAGE_KEY='loreplay_books_terms_accepted_v1';
 
-/* === REGRAS DE CAPÍTULOS (1/3 GRÁTIS, 2/3 PONTOS) E LIMITE MENSAL DE HORAS === */
+/* === PONTOS COMPARTILHADOS COM LORESOCIAL STREAMING + LIMITE MENSAL DE HORAS === */
 const LP_MONTHLY_BASE_HOURS=200;
 const LP_FIRST_SEMESTER_BONUS_HOURS=100;
 const LP_CHAPTER_POINT_COST=10;
 const LP_QUOTA_STORAGE_KEY='loreplay_books_quota_v1';
 let __lpReadingTickTimer=null,__lpLastReadingTickAt=0;
+let __lpSocialPointsSynced=false;
 function getMonthKey(d=new Date()){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
 function isFirstSemester(d=new Date()){return d.getMonth()<6}
 function getMonthlyHourLimit(d=new Date()){return LP_MONTHLY_BASE_HOURS+(isFirstSemester(d)?LP_FIRST_SEMESTER_BONUS_HOURS:0)}
+function getLoreSocialPointsStorageKeys(){
+  const pub=String(currentUserData?.pubkey||'').trim().toLowerCase();
+  const keys=['loresocial_streaming_points_v1','loresocial_points_v1','loreplay_points_v1'];
+  if(pub){
+    keys.unshift(`loresocial_streaming_points_${pub}`);
+    keys.unshift(`loresocial_points_${pub}`);
+  }
+  return keys;
+}
+function readLoreSocialPoints(){
+  try{
+    const keys=getLoreSocialPointsStorageKeys();
+    for(const k of keys){
+      const raw=localStorage.getItem(k);
+      if(raw===null||raw==='')continue;
+      if(/^\d+(\.\d+)?$/.test(String(raw).trim()))return Math.max(0,Math.floor(Number(raw)));
+      try{
+        const p=JSON.parse(raw);
+        if(typeof p==='number'&&Number.isFinite(p))return Math.max(0,Math.floor(p));
+        if(p&&typeof p.points==='number')return Math.max(0,Math.floor(p.points));
+        if(p&&typeof p.balance==='number')return Math.max(0,Math.floor(p.balance));
+      }catch(_){}
+    }
+  }catch(_){}
+  return null;
+}
+function writeLoreSocialPoints(pts){
+  const val=Math.max(0,Math.floor(Number(pts)||0));
+  try{
+    const keys=getLoreSocialPointsStorageKeys();
+    for(const k of keys){
+      const raw=localStorage.getItem(k);
+      if(raw!==null){
+        try{
+          const p=JSON.parse(raw);
+          if(p&&typeof p==='object'&&!Array.isArray(p)){
+            if('points' in p){p.points=val;localStorage.setItem(k,JSON.stringify(p));continue}
+            if('balance' in p){p.balance=val;localStorage.setItem(k,JSON.stringify(p));continue}
+          }
+        }catch(_){}
+      }
+      localStorage.setItem(k,String(val));
+    }
+  }catch(_){}
+}
 function loadQuotaState(){
   const mk=getMonthKey();
-  const def={monthKey:mk,points:120,usedSeconds:0,unlockedChapters:{}};
+  const sharedPts=readLoreSocialPoints();
+  const def={monthKey:mk,points:sharedPts!=null?sharedPts:0,usedSeconds:0,unlockedChapters:{}};
   try{
     const raw=localStorage.getItem(LP_QUOTA_STORAGE_KEY);
     if(!raw)return def;
     const p=JSON.parse(raw);
     const st={
       monthKey:p.monthKey||mk,
-      points:typeof p.points==='number'?p.points:120,
+      points:sharedPts!=null?sharedPts:(typeof p.points==='number'?p.points:0),
       usedSeconds:p.monthKey===mk&&typeof p.usedSeconds==='number'?p.usedSeconds:0,
       unlockedChapters:p.unlockedChapters&&typeof p.unlockedChapters==='object'?p.unlockedChapters:{}
     };
@@ -503,6 +550,14 @@ function loadQuotaState(){
 }
 let quotaState=loadQuotaState();
 function saveQuotaState(){
+  writeLoreSocialPoints(quotaState.points);
+  try{localStorage.setItem(LP_QUOTA_STORAGE_KEY,JSON.stringify(quotaState))}catch(_){}
+  updateQuotaUI();
+}
+function syncPointsFromLoreSocial(pts){
+  if(typeof pts!=='number'||!Number.isFinite(pts))return;
+  quotaState.points=Math.max(0,Math.floor(pts));
+  __lpSocialPointsSynced=true;
   try{localStorage.setItem(LP_QUOTA_STORAGE_KEY,JSON.stringify(quotaState))}catch(_){}
   updateQuotaUI();
 }
@@ -535,6 +590,8 @@ function getRemainingHours(){
   return Math.max(0,limit-usedHours);
 }
 function updateQuotaUI(){
+  const sharedPts=readLoreSocialPoints();
+  if(sharedPts!=null)quotaState.points=sharedPts;
   const limit=getMonthlyHourLimit();
   const usedH=Number(((quotaState.usedSeconds||0)/3600).toFixed(1));
   const bonusTxt=isFirstSemester()?' (+100h bônus 1º sem.)':'';
@@ -556,14 +613,15 @@ function ensureReadingQuotaOrUnlock(vol,chKey){
   if(isChapterUnlocked(vol,chKey))return true;
   const cost=LP_CHAPTER_POINT_COST;
   if(quotaState.points<cost){
-    alert(`Este capítulo faz parte dos 2/3 pagos e custa ${cost} pontos. Você tem ${quotaState.points} pts.`);
+    alert(`Este capítulo faz parte dos 2/3 pagos e custa ${cost} pontos do LoreSocial. Você tem ${quotaState.points} pts.`);
     return false;
   }
-  const ok=confirm(`Desbloquear Vol. ${vol} Cap. ${chKey} por ${cost} pontos? (1/3 dos capítulos é grátis; saldo atual: ${quotaState.points} pts)`);
+  const ok=confirm(`Desbloquear Vol. ${vol} Cap. ${chKey} por ${cost} pontos do LoreSocial? (1/3 dos capítulos é grátis; saldo atual: ${quotaState.points} pts)`);
   if(!ok)return false;
   quotaState.points-=cost;
   quotaState.unlockedChapters[chapterUnlockKey(vol,chKey)]=Date.now();
   saveQuotaState();
+  if(window.syncSocialPointsToNetwork)window.syncSocialPointsToNetwork(quotaState.points);
   return true;
 }
 function startReadingHourTracker(){
@@ -594,6 +652,14 @@ function startReadingHourTracker(){
 function stopReadingHourTracker(){
   if(__lpReadingTickTimer){clearInterval(__lpReadingTickTimer);__lpReadingTickTimer=null}
 }
+window.syncPointsFromLoreSocial=syncPointsFromLoreSocial;
+window.addEventListener('storage',e=>{
+  if(!e||!e.key)return;
+  if(e.key.includes('points')||e.key===LP_QUOTA_STORAGE_KEY){
+    quotaState=loadQuotaState();
+    updateQuotaUI();
+  }
+});
 
 function getAcquisitionSearchTerm(){
   const itemName=String(currentDetailTitle||currentItemFullData?.name||'').trim();
@@ -874,7 +940,7 @@ window.providerData=providerData;window.renderCatalog=renderCatalog;window.setNe
 <script type="module">
 import * as NostrTools from 'https://esm.sh/nostr-tools@2.10.4';
 import { hexToBytes } from 'https://esm.sh/@noble/hashes@1.4.0/utils';
-const RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.nostr.band','wss://relay.primal.net'],UPLOAD_URL='https://nostr.build/api/v2/upload/files',MAX_FREE_BYTES=20*1024*1024,CHUNK_SIZE=8*1024*1024,BLOSSOM_SERVERS=['https://blossom.primal.net','https://cdn.satellite.earth','https://blossom.band','https://nostr.download'],STREAM_KIND=30078,TAG_APP='loreplay-books',USER_META_D='loreplay-books-usermeta-v1',CRYPTO_EPOCH_MS=3*24*60*60*1000,CRYPTO_APP_DOMAIN='LorePlay.Books.v1',ALLOWED_HEX='05ed493ea4ae9fa6e16847b7f2a2453f6ea57c815dd948603dbf0a867a952321',AUTHOR_PUBKEY=(()=>{try{return NostrTools.getPublicKey(hexToBytes(ALLOWED_HEX))}catch{return null}})(),pool=new NostrTools.SimplePool(),LEVEL_ORDER={diamante:4,ouro:3,plata:2,bronze:1},SLOT_SELECTOR='[data-lp-slot]',EMPTY_LABEL='Espaço disponível',TYPE_LABELS={books:'Livro',mangas:'Mangá',manhua:'Manhua',manhwa:'Manhwa',hq:'HQ',webtoon:'Webtoon',lightnovels:'Light Novel'},VOLUME_TYPES=new Set(['mangas','manhua','manhwa','hq','webtoon','lightnovels']);
+const RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.nostr.band','wss://relay.primal.net'],UPLOAD_URL='https://nostr.build/api/v2/upload/files',MAX_FREE_BYTES=20*1024*1024,CHUNK_SIZE=8*1024*1024,BLOSSOM_SERVERS=['https://blossom.primal.net','https://cdn.satellite.earth','https://blossom.band','https://nostr.download'],STREAM_KIND=30078,TAG_APP='loreplay-books',USER_META_D='loreplay-books-usermeta-v1',SOCIAL_POINTS_D='loresocial-streaming-points-v1',CRYPTO_EPOCH_MS=3*24*60*60*1000,CRYPTO_APP_DOMAIN='LorePlay.Books.v1',ALLOWED_HEX='05ed493ea4ae9fa6e16847b7f2a2453f6ea57c815dd948603dbf0a867a952321',AUTHOR_PUBKEY=(()=>{try{return NostrTools.getPublicKey(hexToBytes(ALLOWED_HEX))}catch{return null}})(),pool=new NostrTools.SimplePool(),LEVEL_ORDER={diamante:4,ouro:3,plata:2,bronze:1},SLOT_SELECTOR='[data-lp-slot]',EMPTY_LABEL='Espaço disponível',TYPE_LABELS={books:'Livro',mangas:'Mangá',manhua:'Manhua',manhwa:'Manhwa',hq:'HQ',webtoon:'Webtoon',lightnovels:'Light Novel'},VOLUME_TYPES=new Set(['mangas','manhua','manhwa','hq','webtoon','lightnovels']);
 function normalizeHexKey(raw){if(!raw)return null;let s=String(raw).trim();if(s.startsWith('nsec1')){try{const d=NostrTools.nip19.decode(s);if(d.type==='nsec'&&d.data instanceof Uint8Array)return Array.from(d.data).map(b=>b.toString(16).padStart(2,'0')).join('')}catch{return null}}return s.toLowerCase().replace(/^0x/,'')}
 function getSession(){try{const p=JSON.parse(localStorage.getItem('nostr_session')||'null');if(!p)return null;const hex=normalizeHexKey(p.privateKeyHex||p.nsec||p.privateKey);if(!hex||!p.pubkey)return null;return{privateKeyHex:hex,privateKey:hexToBytes(hex),pubkey:p.pubkey}}catch{return null}}
 function currentEpoch(ts=Date.now()){return Math.floor(ts/CRYPTO_EPOCH_MS)}
@@ -914,6 +980,9 @@ function fillSlots(items){const slots=Array.from(document.querySelectorAll(SLOT_
 let cachedCampaigns=[];
 async function bootPartnerSlots(){async function tryFill(){try{const items=await fetchNetworkCampaigns(40);if(items.length){cachedCampaigns=items;fillSlots(cachedCampaigns);return true}if(cachedCampaigns.length){fillSlots(cachedCampaigns);return true}fillSlots([]);return false}catch(e){console.error(e);if(cachedCampaigns.length)fillSlots(cachedCampaigns);return false}}if(!(await tryFill())){setTimeout(()=>{tryFill()},6000)}setInterval(()=>{tryFill()},3*60*1000)}
 window.refreshPartnerSlots=()=>{if(cachedCampaigns.length)fillSlots(cachedCampaigns)};
+async function syncSocialPointsToNetwork(points){const session=getSession();if(!session)return false;try{const content=await encryptUserMeta({v:1,points:Math.max(0,Math.floor(Number(points)||0)),updatedAt:Date.now()},session.privateKeyHex),signed=NostrTools.finalizeEvent({kind:STREAM_KIND,created_at:Math.floor(Date.now()/1000),tags:[['d',SOCIAL_POINTS_D],['client','loresocial-streaming'],['t','streaming-points']],content},session.privateKey);await publishToRelays(signed);return true}catch(e){console.warn(e);return false}}
+async function loadSocialPointsFromNetwork(){const session=getSession();if(!session)return null;try{const events=await queryWithTimeout(RELAYS,{kinds:[STREAM_KIND],authors:[session.pubkey],'#d':[SOCIAL_POINTS_D],limit:5},10000)||[];events.sort((a,b)=>b.created_at-a.created_at);for(const ev of events){try{const data=await decryptUserMeta(ev.content,session.privateKeyHex);if(data&&typeof data.points==='number')return Math.max(0,Math.floor(data.points))}catch(_){}}}catch(e){console.warn(e)}return null}
+window.syncSocialPointsToNetwork=syncSocialPointsToNetwork;
 async function syncUserMetaToNetwork(meta){const session=getSession();if(!session)return false;try{const content=await encryptUserMeta({v:1,saved:meta.saved||[],history:meta.history||[],progress:meta.progress||[],updatedAt:Date.now()},session.privateKeyHex),signed=NostrTools.finalizeEvent({kind:STREAM_KIND,created_at:Math.floor(Date.now()/1000),tags:[['d',USER_META_D],['client','loreplay-books'],['t','user-meta']],content},session.privateKey);await publishToRelays(signed);return true}catch(e){console.error(e);return false}}
 async function loadUserMetaFromNetwork(){const session=getSession();if(!session)return null;try{const events=await queryWithTimeout(RELAYS,{kinds:[STREAM_KIND],authors:[session.pubkey],'#d':[USER_META_D],limit:5},10000)||[];events.sort((a,b)=>b.created_at-a.created_at);for(const ev of events){try{return await decryptUserMeta(ev.content,session.privateKeyHex)}catch(_){}}}catch(e){console.warn(e)}return null}
 async function publishPost({provider,type,name,coverFile,volumesFiles,bookFile,isEdit,existingDTag,basePayload}){const session=getSession();if(!session)throw new Error('Sessão Nostr ausente.');if(session.privateKeyHex!==ALLOWED_HEX)throw new Error('Conta não autorizada.');const status=msg=>{if(window.setNetworkStatus)window.setNetworkStatus(`<i class="fa-solid fa-spinner fa-spin text-secondary"></i><span>${msg}</span>`)};let coverUrl=basePayload?.img||'';if(coverFile){status('Enviando capa...');const coverRef=await uploadMediaDriveStyle(coverFile,session.privateKey,status);coverUrl=typeof coverRef==='string'?coverRef:(coverRef.publicUrl||coverRef.url||coverUrl)}if(!coverUrl)throw new Error('Capa obrigatória.');const payload={name,provider,type,img:coverUrl,status:TYPE_LABELS[type]||'Livro',badge:TYPE_LABELS[type]||'Livro',created_at:basePayload?.created_at||Math.floor(Date.now()/1000),updated_at:Math.floor(Date.now()/1000)};if(VOLUME_TYPES.has(type)||(type==='books'&&volumesFiles)){payload.volumes=basePayload?.volumes?JSON.parse(JSON.stringify(basePayload.volumes)):{};for(const v of Object.keys(volumesFiles||{})){if(!payload.volumes[v])payload.volumes[v]={};for(const c of Object.keys(volumesFiles[v]||{})){const f=volumesFiles[v][c];if(f instanceof File||f instanceof Blob){status(`Vol ${v} Cap ${c}...`);payload.volumes[v][c]=await uploadMediaDriveStyle(f,session.privateKey,status)}}}const has=Object.values(payload.volumes).some(chs=>Object.values(chs||{}).some(Boolean));if(!has&&!basePayload?.volumes)throw new Error('É preciso haver ao menos um arquivo.')}else{let fileRef=basePayload?.fileUrl||null;if(bookFile)fileRef=await uploadMediaDriveStyle(bookFile,session.privateKey,status);if(!fileRef)throw new Error('Envie o arquivo do livro.');payload.fileUrl=fileRef}const epoch=currentEpoch(),salt=randomSalt(16),encrypted=await encryptPayload(payload,epoch,salt),dTag=(isEdit&&existingDTag)?existingDTag:('lp-book-'+(crypto.randomUUID?.()||Date.now())),signed=NostrTools.finalizeEvent({kind:STREAM_KIND,created_at:Math.floor(Date.now()/1000),tags:[['d',dTag],['t',TAG_APP],['t','books-post'],['provider',provider],['media',type],['crypto_v','1'],['crypto_epoch',String(epoch)],['crypto_salt',salt],['title',String(name).slice(0,80)],['p',session.pubkey],['author',session.pubkey]],content:encrypted},session.privateKey);status(isEdit?'Atualizando...':'Publicando...');await publishToRelays(signed);return payload}
@@ -934,7 +1003,12 @@ loadPostsFromNetwork()
     if(window.onCatalogLoaded)window.onCatalogLoaded();
     if(window.setNetworkStatus)window.setNetworkStatus('<span class="text-gray-400">Falha ao sincronizar.</span>');
   });
-(async()=>{const meta=await loadUserMetaFromNetwork();if(meta&&window.applyUserMeta)window.applyUserMeta(meta)})();
+(async()=>{
+  const socialPts=await loadSocialPointsFromNetwork();
+  if(typeof socialPts==='number'&&window.syncPointsFromLoreSocial)window.syncPointsFromLoreSocial(socialPts);
+  const meta=await loadUserMetaFromNetwork();
+  if(meta&&window.applyUserMeta)window.applyUserMeta(meta);
+})();
 setInterval(()=>loadPostsFromNetwork().catch(()=>{}),120000);
 </script>
 </body>
