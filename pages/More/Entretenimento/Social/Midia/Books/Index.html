@@ -474,7 +474,7 @@ const TYPE_LABELS={books:'Livro',mangas:'Mangá',manhua:'Manhua',manhwa:'Manhwa'
 const VOLUME_TYPES=new Set(['mangas','manhua','manhwa','hq','webtoon','lightnovels']);
 const PLATFORM_TERMS_STORAGE_KEY='loreplay_books_terms_accepted_v1';
 
-/* === LOREPOINTS (MESMO SISTEMA DO LORESOCIAL STREAMING) + LIMITE MENSAL DE HORAS === */
+/* === LOREPOINTS (ESTRITAMENTE DA CARTEIRA DO USUÁRIO) + LIMITE MENSAL DE HORAS === */
 const LP_MONTHLY_BASE_HOURS=200;
 const LP_FIRST_SEMESTER_BONUS_HOURS=100;
 const LP_CHAPTER_POINT_COST=300;
@@ -501,19 +501,15 @@ function getLorePointsHistoryKey(){return 'lorepoints_credits_history_'+getLoreP
 function getLorePointsUnlockKey(){return LP_UNLOCK_STORAGE_PREFIX+getLorePointsOwnerKey()}
 function getLoreSocialPointsStorageKeys(){
   const owner=getLorePointsOwnerKey();
-  const keys=[getLorePointsBalanceKey(),'lorepoints_credits_balance_anon','loresocial_streaming_points_v1','loresocial_points_v1','loreplay_points_v1'];
+  const keys=[getLorePointsBalanceKey()];
   if(owner&&owner!=='anon'){
-    keys.unshift(`loresocial_streaming_points_${owner}`);
-    keys.unshift(`loresocial_points_${owner}`);
+    keys.push(`loresocial_streaming_points_${owner}`);
+    keys.push(`loresocial_points_${owner}`);
   }
   return keys;
 }
 function readLoreSocialPoints(){
   try{
-    const raw=localStorage.getItem(getLorePointsBalanceKey());
-    if(raw!==null&&raw!==''&&/^\d+(\.\d+)?$/.test(String(raw).trim())){
-      return Math.max(0,Math.floor(Number(raw)));
-    }
     const keys=getLoreSocialPointsStorageKeys();
     for(const k of keys){
       const v=localStorage.getItem(k);
@@ -522,8 +518,8 @@ function readLoreSocialPoints(){
       try{
         const p=JSON.parse(v);
         if(typeof p==='number'&&Number.isFinite(p))return Math.max(0,Math.floor(p));
-        if(p&&typeof p.balance==='number')return Math.max(0,Math.floor(p.balance));
-        if(p&&typeof p.points==='number')return Math.max(0,Math.floor(p.points));
+        if(p&&typeof p.balance==='number'&&Number.isFinite(p.balance))return Math.max(0,Math.floor(p.balance));
+        if(p&&typeof p.points==='number'&&Number.isFinite(p.points))return Math.max(0,Math.floor(p.points));
       }catch(_){}
     }
   }catch(_){}
@@ -575,15 +571,15 @@ function saveUnlockedTwoThirdsSet(set){
 }
 function loadQuotaState(){
   const mk=getMonthKey();
-  const sharedPts=readLoreSocialPoints();
-  const def={monthKey:mk,points:sharedPts!=null?sharedPts:0,usedSeconds:0,unlockedChapters:{}};
+  const walletPts=readLoreSocialPoints();
+  const def={monthKey:mk,points:walletPts!=null?walletPts:0,usedSeconds:0,unlockedChapters:{}};
   try{
     const raw=localStorage.getItem(LP_QUOTA_STORAGE_KEY);
     if(!raw)return def;
     const p=JSON.parse(raw);
     const st={
       monthKey:p.monthKey||mk,
-      points:sharedPts!=null?sharedPts:(typeof p.points==='number'?p.points:0),
+      points:walletPts!=null?walletPts:0,
       usedSeconds:p.monthKey===mk&&typeof p.usedSeconds==='number'?p.usedSeconds:0,
       unlockedChapters:p.unlockedChapters&&typeof p.unlockedChapters==='object'?p.unlockedChapters:{}
     };
@@ -636,8 +632,9 @@ function getRemainingHours(){
   return Math.max(0,limit-usedHours);
 }
 function updateQuotaUI(){
-  const sharedPts=readLoreSocialPoints();
-  if(sharedPts!=null)quotaState.points=sharedPts;
+  const walletPts=readLoreSocialPoints();
+  if(walletPts!=null)quotaState.points=walletPts;
+  else if(!__lpSocialPointsSynced)quotaState.points=0;
   const limit=getMonthlyHourLimit();
   const usedH=Number(((quotaState.usedSeconds||0)/3600).toFixed(1));
   const bonusTxt=isFirstSemester()?' (+100h bônus 1º sem.)':'';
