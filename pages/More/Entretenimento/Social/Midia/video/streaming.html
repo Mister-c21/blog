@@ -1217,10 +1217,6 @@ async function fetchTmdbProviderCatalog(providerKey){
     }
 }
 
-function getQuarterCount(total){
-    return Math.max(1,Math.ceil(Number(total||0)/4));
-}
-
 async function fetchTmdbFullDetails(item){
     const isMovie=item.type==='movies';
     const tmdbId=item.tmdbId||parseTmdbIdFromDTag(item._dTag);
@@ -1243,18 +1239,17 @@ async function fetchTmdbFullDetails(item){
 
     if(!isMovie&&Array.isArray(details.seasons)){
         const validSeasons=details.seasons.filter(s=>s.season_number>0&&s.episode_count>0);
-        const quarterSeasons=validSeasons.slice(0,getQuarterCount(validSeasons.length));
-        enriched.seasonsMeta=quarterSeasons;
+        enriched.seasonsMeta=validSeasons;
         enriched.seasons={};
-        quarterSeasons.forEach(s=>{
-            const limitedEpCount=getQuarterCount(s.episode_count);
+        validSeasons.forEach(s=>{
+            const epCount=Math.max(1,Number(s.episode_count)||1);
             enriched.seasons[s.season_number]={
                 season_number:s.season_number,
                 name:s.name||`Temporada ${s.season_number}`,
-                episode_count:limitedEpCount,
+                episode_count:epCount,
                 episodes:{}
             };
-            for(let ep=1;ep<=limitedEpCount;ep++){
+            for(let ep=1;ep<=epCount;ep++){
                 enriched.seasons[s.season_number].episodes[ep]={episode_number:ep,name:`Episódio ${ep}`};
             }
         });
@@ -1267,9 +1262,8 @@ async function fetchTmdbSeasonEpisodes(tmdbId,seasonNumber){
     try{
         const data=await tmdbFetch(`/tv/${tmdbId}/season/${seasonNumber}`,{},'details');
         const allEps=(data.episodes||[]).filter(ep=>Number(ep.episode_number)>0);
-        const allowedCount=getQuarterCount(allEps.length);
         const map={};
-        allEps.slice(0,allowedCount).forEach(ep=>{
+        allEps.forEach(ep=>{
             map[ep.episode_number]={
                 episode_number:ep.episode_number,
                 name:ep.name||`Episódio ${ep.episode_number}`,
