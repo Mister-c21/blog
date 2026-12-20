@@ -166,6 +166,28 @@
         @media (min-width: 601px) {
             .lp-slot { margin-left: 0; margin-right: 0; }
         }
+        .lp-paywall-box {
+            border: 1px solid var(--border-color);
+            background: var(--card-bg);
+            border-radius: 14px;
+            padding: 28px 22px;
+            margin: 16px;
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+        }
+        .lp-paywall-btn {
+            background: var(--primary-violet);
+            color: #fff;
+            border: none;
+            border-radius: 999px;
+            padding: 12px 24px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .lp-paywall-btn:hover { background: var(--primary-violet-hover); }
     </style>
 </head>
 <body>
@@ -299,17 +321,246 @@
 
     <script type="module">
         import * as NostrTools from 'https://esm.sh/nostr-tools@2.10.4';
+        import { hexToBytes } from 'https://esm.sh/@noble/hashes@1.4.0/utils';
 
         const LS_SALT = 'LS-369-7423-v1';
         const LS_MARKER = 'ls369';
         const LS_TAG_VALUE = 'h7k4m3';  // tag de HQs
         const RELAYS = ['wss://relay.damus.io','wss://nos.lol','wss://relay.nostr.band','wss://relay.primal.net'];
+        const RELAY_TIMEOUT_MS = 7000;
         const pool = new NostrTools.SimplePool();
+
+        // LP HQ config
+        const LP_MAX_HQ_COST = 500;
+        const LP_MAX_EP_COST = 120;
+        const LP_WALLET_D_TAG = 'lorepoints_wallet_v1';
+        const LP_HQ_TX_D_PREFIX = 'lp-hq-tx-v1:';
 
         // Parceiros (MarketAds)
         let partnerCampaigns = [];
         let partnerCursor = 0;
         const LEVEL_ORDER = { diamante: 4, ouro: 3, plata: 2, bronze: 1 };
+
+        function clampLp(val, max) {
+            const n = parseInt(val, 10);
+            if (!Number.isFinite(n) || n <= 0) return 0;
+            return Math.min(max, n);
+        }
+
+        async function queryRelaysWithTimeout(filter, timeoutMs = RELAY_TIMEOUT_MS) {
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                throw new Error('Sem conexão com a internet.');
+            }
+            let timerId;
+            const timeoutPromise = new Promise((_, reject) => {
+                timerId = setTimeout(() => reject(new Error('Tempo limite excedido ao aguardar resposta da rede.')), timeoutMs);
+            });
+            try {
+                const events = await Promise.race([pool.querySync(RELAYS, filter), timeoutPromise]);
+                if (!Array.isArray(events)) {
+                    throw new Error('Resposta inválida da rede.');
+                }
+                return events;
+            } finally {
+                clearTimeout(timerId);
+            }
+        }
+
+        function renderNetworkError(message, onRetry) {
+            document.getElementById('ficTitleSmall').textContent = 'Rede';
+            const titleEl = document.getElementById('mainChapterTitle');
+            titleEl.className = 'chapter-title';
+            titleEl.textContent = 'Falha na conexão';
+            const bodyEl = document.getElementById('mainChapterBody');
+            bodyEl.className = 'chapter-body';
+            bodyEl.innerHTML = `
+                <div class="lp-paywall-box">
+                    <i class="fa-solid fa-wifi" style="font-size:1.8rem;color:var(--primary-violet)"></i>
+                    <strong>Não foi possível carregar a HQ</strong>
+                    <p style="margin:0;color:var(--text-muted);font-size:.95rem">${escapeHtml(message || 'Erro de conexão ou demora na resposta dos relays.')}</p>
+                    <button type="button" class="lp-paywall-btn" id="btnRetryHqNetwork">Tentar novamente</button>
+                </div>`;
+            const retryBtn = document.getElementById('btnRetryHqNetwork');
+            if (retryBtn && typeof onRetry === 'function') {
+                retryBtn.onclick = onRetry;
+            }
+        }
+
+        function getSession() {
+            try {
+                const s = JSON.parse(localStorage.getItem('nostr_session') || 'null');
+                if (!s?.privateKeyHex || !s?.pubkey) return null;
+                return {
+                    pubkey: String(s.pubkey).trim().toLowerCase(),
+                    privateKey: hexToBytes(String(s.privateKeyHex).trim().toLowerCase().replace(/^0x/, ''))
+                };
+            } catch (_) { return null; }
+        }
+        function lpBalanceKey(pubkey) {
+            return 'lorepoints_credits_balance_' + String(pubkey || '').trim().toLowerCase();
+        }
+        function lpHistoryKey(pubkey) {
+            return 'lorepoints_credits_history_' + String(pubkey || '').trim().toLowerCase();
+        }
+        function getLpBalance(pubkey) {
+            const n = Number(localStorage.getItem(lpBalanceKey(pubkey)));
+            return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+        }
+        function setLpBalance(pubkey, val) {
+            const safe = Math.max(0, Math.floor(Number(val) || 0));
+            localStorage.setItem(lpBalanceKey(pubkey), String(safe));
+            return safe;
+        }
+        function getLpHistory(pubkey) {
+            try {
+                const raw = localStorage.getItem(lpHistoryKey(pubkey));
+                const arr = raw ? JSON.parse(raw) : [];
+                return Array.isArray(arr) ? arr : [];
+            } catch (_) { return []; }
+        }
+        function appendLpHistory(pubkey, entry) {
+            const next = [entry, ...getLpHistory(pubkey)].slice(0, 50);
+            localStorage.setItem(lpHistoryKey(pubkey), JSON.stringify(next));
+            return next;
+        }
+        function unlockedHqKey(pubkey, hqId) {
+            return `lp_hq_full_unlocked_${String(pubkey || '').toLowerCase()}_${hqId}`;
+        }
+        function unlockedEpisodesKey(pubkey, hqId) {
+            return `lp_hq_unlocked_${String(pubkey || '').toLowerCase()}_${hqId}`;
+        }
+        function isHqUnlocked(hqId, capNumero) {
+            const session = getSession();
+            if (!session) return false;
+            if (currentFanfic?.autorPubkey && String(currentFanfic.autorPubkey).toLowerCase() === session.pubkey) return true;
+            if (localStorage.getItem(unlockedHqKey(session.pubkey, hqId)) === '1') return true;
+            try {
+                const arr = JSON.parse(localStorage.getItem(unlockedEpisodesKey(session.pubkey, hqId)) || '[]');
+                return Array.isArray(arr) && arr.includes(Number(capNumero));
+            } catch (_) { return false; }
+        }
+        function markHqFullUnlocked(hqId) {
+            const session = getSession();
+            if (!session) return;
+            localStorage.setItem(unlockedHqKey(session.pubkey, hqId), '1');
+        }
+        function markEpisodeUnlocked(hqId, capNumero) {
+            const session = getSession();
+            if (!session) return;
+            const key = unlockedEpisodesKey(session.pubkey, hqId);
+            let arr = [];
+            try { arr = JSON.parse(localStorage.getItem(key) || '[]'); } catch (_) {}
+            if (!Array.isArray(arr)) arr = [];
+            if (!arr.includes(Number(capNumero))) arr.push(Number(capNumero));
+            localStorage.setItem(key, JSON.stringify(arr));
+        }
+        async function publishWalletSnapshot(session, balance, history) {
+            if (!session?.privateKey || !session?.pubkey) return;
+            const ev = NostrTools.finalizeEvent({
+                kind: 30078,
+                created_at: Math.floor(Date.now() / 1000),
+                tags: [['d', LP_WALLET_D_TAG]],
+                content: JSON.stringify({
+                    balance: Math.max(0, Math.floor(Number(balance) || 0)),
+                    history: Array.isArray(history) ? history.slice(0, 15) : [],
+                    updatedAt: Math.floor(Date.now() / 1000)
+                })
+            }, session.privateKey);
+            await Promise.allSettled(pool.publish(RELAYS, ev));
+        }
+        async function creditAuthorSalesIfLogged() {
+            const session = getSession();
+            if (!session) return;
+            const seenKey = 'lp_hq_credited_txs_' + session.pubkey;
+            let seen = new Set();
+            try { seen = new Set(JSON.parse(localStorage.getItem(seenKey) || '[]')); } catch (_) {}
+            const events = await queryRelaysWithTimeout({
+                kinds: [30078],
+                '#p': [session.pubkey],
+                '#t': ['lorepoints-hq-tx'],
+                limit: 200
+            });
+            let totalCredit = 0;
+            for (const ev of events) {
+                if (!ev?.id || seen.has(ev.id)) continue;
+                try {
+                    const p = JSON.parse(ev.content || '{}');
+                    if (p.type !== 'hq_lp' || String(p.to || '').toLowerCase() !== session.pubkey) continue;
+                    const amt = clampLp(p.amount, LP_MAX_HQ_COST);
+                    if (amt > 0) { totalCredit += amt; seen.add(ev.id); }
+                } catch (_) {}
+            }
+            if (totalCredit > 0) {
+                const nextBal = setLpBalance(session.pubkey, getLpBalance(session.pubkey) + totalCredit);
+                localStorage.setItem(seenKey, JSON.stringify(Array.from(seen)));
+                const nowLabel = new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+                const hist = appendLpHistory(session.pubkey, {
+                    title: `Receita HQ (${totalCredit} LP)`,
+                    totalCredits: totalCredit,
+                    price: 0,
+                    method: 'LorePoints',
+                    date: nowLabel,
+                    ref: `hq_payout_${Date.now()}`
+                });
+                await publishWalletSnapshot(session, nextBal, hist);
+            }
+        }
+        window.payAndUnlockHq = async function(mode, capNumero, precoRaw) {
+            const session = getSession();
+            if (!session) return alert('Faça login no Nostr para pagar em LP.');
+            const authorPubkey = String(currentFanfic?.autorPubkey || currentFanfic?.pubkey || '').trim().toLowerCase();
+            if (!authorPubkey) return alert('Autor da HQ não encontrado.');
+            const isFull = mode === 'full';
+            const amount = clampLp(precoRaw, isFull ? LP_MAX_HQ_COST : LP_MAX_EP_COST);
+            if (amount <= 0) {
+                if (isFull) markHqFullUnlocked(currentFanfic.id);
+                else markEpisodeUnlocked(currentFanfic.id, capNumero);
+                renderChapter(currentChapterIndex);
+                return;
+            }
+            const bal = getLpBalance(session.pubkey);
+            if (bal < amount) {
+                return alert(`Saldo insuficiente: você tem ${bal} LP e precisa de ${amount} LP.`);
+            }
+            const nextBal = setLpBalance(session.pubkey, bal - amount);
+            const nowLabel = new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+            const hist = appendLpHistory(session.pubkey, {
+                title: isFull ? `HQ completa · ${currentFanfic.titulo}` : `Ep. ${capNumero} · ${currentFanfic.titulo}`,
+                totalCredits: -amount,
+                price: 0,
+                method: 'LorePoints',
+                date: nowLabel,
+                ref: `hq_${currentFanfic.id}_${mode}_${capNumero}_${Date.now()}`
+            });
+            const txId = `${currentFanfic.id}:${mode}:${capNumero}:${session.pubkey.slice(0, 12)}:${Date.now()}`;
+            const txEv = NostrTools.finalizeEvent({
+                kind: 30078,
+                created_at: Math.floor(Date.now() / 1000),
+                tags: [
+                    ['d', LP_HQ_TX_D_PREFIX + txId],
+                    ['p', authorPubkey],
+                    ['t', 'lorepoints-hq-tx']
+                ],
+                content: JSON.stringify({
+                    type: 'hq_lp',
+                    hqId: currentFanfic.id,
+                    mode,
+                    capitulo: capNumero,
+                    amount,
+                    from: session.pubkey,
+                    to: authorPubkey
+                })
+            }, session.privateKey);
+            const res = await Promise.allSettled(pool.publish(RELAYS, txEv));
+            if (!res.some(r => r.status === 'fulfilled')) {
+                setLpBalance(session.pubkey, bal);
+                return alert('Falha ao publicar transferência de LP nos relays.');
+            }
+            await publishWalletSnapshot(session, nextBal, hist);
+            if (isFull) markHqFullUnlocked(currentFanfic.id);
+            else markEpisodeUnlocked(currentFanfic.id, capNumero);
+            renderChapter(currentChapterIndex);
+        };
 
         function parseCampaignFromEvent(ev) {
             try {
@@ -341,7 +592,7 @@
 
         async function fetchNetworkCampaigns(limit = 20) {
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [1], '#t': ['marketads'], limit: 80 });
+                const events = await queryRelaysWithTimeout({ kinds: [1], '#t': ['marketads'], limit: 80 });
                 const list = [];
                 const seen = new Set();
                 (events || [])
@@ -468,35 +719,39 @@
         }
 
         async function fetchFanficById(targetId) {
-            if (!targetId) return null;
+            if (!targetId) return { error: 'ID não informado.' };
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [1], '#t': [LS_TAG_VALUE], limit: 200 });
-                if (!events?.length) return null;
+                const events = await queryRelaysWithTimeout({ kinds: [1], '#t': [LS_TAG_VALUE], limit: 200 });
+                if (!events?.length) return { error: 'Nenhuma resposta dos relays para esta HQ.' };
                 const ev = events.find(e => e.id === targetId);
-                if (!ev) return null;
+                if (!ev) return { error: 'HQ não encontrada nos relays.' };
                 const data = await decryptFanfic(ev.content);
-                if (!data) return null;
+                if (!data) return { error: 'Não foi possível carregar esta HQ.' };
                 return {
-                    id: ev.id,
-                    titulo: data.titulo || 'Sem título',
-                    autor: data.autor || 'Anônimo',
-                    capa: data.capa || '',
-                    sinopse: data.sinopse || '',
-                    generos: data.generos || [],
-                    capitulos: Array.isArray(data.capitulos) ? data.capitulos : [],
-                    data: data.data || '',
-                    pubkey: ev.pubkey
+                    fanfic: {
+                        id: ev.id,
+                        titulo: data.titulo || 'Sem título',
+                        autor: data.autor || 'Anônimo',
+                        autorPubkey: data.autorPubkey || ev.pubkey,
+                        precoHqLp: clampLp(data.precoHqLp, LP_MAX_HQ_COST),
+                        capa: data.capa || '',
+                        sinopse: data.sinopse || '',
+                        generos: data.generos || [],
+                        capitulos: Array.isArray(data.capitulos) ? data.capitulos : [],
+                        data: data.data || '',
+                        pubkey: ev.pubkey
+                    }
                 };
             } catch (e) {
                 console.error(e);
-                return null;
+                return { error: e?.message || 'Erro de conexão com a rede.' };
             }
         }
 
         async function fetchAuthorProfile(pubkey) {
             if (!pubkey) return;
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [0], authors: [pubkey], limit: 5 });
+                const events = await queryRelaysWithTimeout({ kinds: [0], authors: [pubkey], limit: 5 });
                 if (!events?.length) return;
                 events.sort((a, b) => b.created_at - a.created_at);
                 let data = {};
@@ -533,6 +788,10 @@
             if (!chaptersData.length) return;
             currentChapterIndex = Math.max(0, Math.min(index, chaptersData.length - 1));
             const chap = chaptersData[currentChapterIndex];
+            const precoHqLp = clampLp(currentFanfic?.precoHqLp, LP_MAX_HQ_COST);
+            const precoEpLp = precoHqLp > 0 ? 0 : clampLp(chap.precoLp, LP_MAX_EP_COST);
+            const capNum = chap.numero || (currentChapterIndex + 1);
+            const unlocked = (precoHqLp === 0 && precoEpLp === 0) || isHqUnlocked(currentFanfic.id, capNum);
 
             document.getElementById('ficTitleSmall').textContent =
                 `${currentFanfic.titulo}${currentFanfic.autor ? ' • ' + currentFanfic.autor : ''}`;
@@ -544,7 +803,21 @@
             const bodyEl = document.getElementById('mainChapterBody');
             const imagens = Array.isArray(chap.imagens) ? chap.imagens.filter(Boolean) : [];
 
-            if (imagens.length) {
+            if (!unlocked) {
+                const session = getSession();
+                const saldo = session ? getLpBalance(session.pubkey) : 0;
+                const isFull = precoHqLp > 0;
+                const price = isFull ? precoHqLp : precoEpLp;
+                const mode = isFull ? 'full' : 'episode';
+                bodyEl.className = 'chapter-body';
+                bodyEl.innerHTML = `
+                    <div class="lp-paywall-box">
+                        <i class="fa-solid fa-lock" style="font-size:1.8rem;color:var(--primary-violet)"></i>
+                        <strong>${isFull ? 'HQ completa bloqueada' : 'Episódio bloqueado'} · ${price} LP</strong>
+                        <p style="margin:0;color:var(--text-muted);font-size:.95rem">Seu saldo: <b>${saldo} LP</b>. O pagamento vai direto para a conta do autor.</p>
+                        <button type="button" class="lp-paywall-btn" onclick="payAndUnlockHq('${mode}', ${capNum}, ${price})">Desbloquear por ${price} LP</button>
+                    </div>`;
+            } else if (imagens.length) {
                 bodyEl.className = 'chapter-body hq-mode';
                 bodyEl.innerHTML = imagens.map((url, i) =>
                     `<img class="hq-page" src="${escapeHtml(url)}" alt="Página ${i + 1}" loading="${i < 2 ? 'eager' : 'lazy'}" decoding="async">`
@@ -594,8 +867,7 @@
             };
         }
 
-        (async () => {
-            bootPartnerCampaigns();
+        async function initReader() {
             const id = getIdFromUrl();
             if (!id) {
                 document.getElementById('ficTitleSmall').textContent = 'Erro';
@@ -605,27 +877,41 @@
                 document.getElementById('mainChapterBody').innerHTML = '<p class="hq-empty">ID não informado.</p>';
                 return;
             }
-            currentFanfic = await fetchFanficById(id);
-            if (!currentFanfic) {
-                document.getElementById('ficTitleSmall').textContent = 'Erro';
-                document.getElementById('mainChapterTitle').className = 'chapter-title';
-                document.getElementById('mainChapterTitle').textContent = 'HQ não encontrada';
-                document.getElementById('mainChapterBody').className = 'chapter-body';
-                document.getElementById('mainChapterBody').innerHTML = '<p class="hq-empty">Não foi possível carregar esta HQ.</p>';
+            document.getElementById('ficTitleSmall').textContent = 'Carregando...';
+            const titleEl = document.getElementById('mainChapterTitle');
+            titleEl.className = 'chapter-title skeleton skeleton-title';
+            titleEl.textContent = '';
+            document.getElementById('mainChapterBody').className = 'chapter-body hq-mode';
+            document.getElementById('mainChapterBody').innerHTML = `
+                <div class="skeleton skeleton-page"></div>
+                <div class="skeleton skeleton-page"></div>`;
+
+            const result = await fetchFanficById(id);
+            if (!result?.fanfic) {
+                renderNetworkError(result?.error || 'Falha na conexão com a rede.', initReader);
                 return;
             }
+            currentFanfic = result.fanfic;
             fetchAuthorProfile(currentFanfic.pubkey);
             chaptersData = (currentFanfic.capitulos || []).map((c, i) => ({
+                numero: c.numero || i + 1,
                 titulo: c.titulo || `Episódio ${c.numero || i + 1}`,
+                precoLp: clampLp(c.precoLp, LP_MAX_EP_COST),
                 conteudo: c.conteudo || '',
                 imagens: Array.isArray(c.imagens) ? c.imagens : []
             }));
             if (!chaptersData.length) {
-                chaptersData = [{ titulo: 'Episódio 1', conteudo: '', imagens: [] }];
+                chaptersData = [{ numero: 1, titulo: 'Episódio 1', precoLp: 0, conteudo: '', imagens: [] }];
             }
             setupNavigation();
             updateCreatorUI();
             renderChapter(0);
+        }
+
+        (async () => {
+            bootPartnerCampaigns();
+            creditAuthorSalesIfLogged().catch(() => {});
+            await initReader();
         })();
 
         window.toggleFabMenu = function() {
