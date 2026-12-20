@@ -400,6 +400,10 @@
             border-color: var(--wt-green);
             color: var(--wt-green-dark);
         }
+        .lp-hint {
+            font-size: 0.78rem;
+            color: var(--muted);
+        }
     </style>
 </head>
 <body>
@@ -443,6 +447,12 @@
                 </div>
 
                 <div class="form-group">
+                    <label for="precoHqLp">Preço da HQ completa em LP (opcional, máx. 500)</label>
+                    <input type="number" id="precoHqLp" min="0" max="500" value="0" placeholder="0 = gratuito">
+                    <span class="lp-hint">Se definido maior que 0, leitores pagam esse valor em LorePoints para desbloquear a HQ inteira.</span>
+                </div>
+
+                <div class="form-group">
                     <label>Gênero</label>
                     <div class="genre-chips" id="genreChips">
                         <button type="button" class="genre-chip" data-g="Ação">Ação</button>
@@ -470,6 +480,11 @@
                     <div class="form-group">
                         <label id="labelTituloCap" for="tituloCapAtivo">Título do Episódio 1</label>
                         <input type="text" id="tituloCapAtivo" placeholder="Ex: O Despertar" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="precoEpLp">Preço do episódio em LP (opcional, máx. 120)</label>
+                        <input type="number" id="precoEpLp" min="0" max="120" value="0" placeholder="0 = gratuito">
+                        <span class="lp-hint">Custo individual para desbloquear este episódio caso a HQ inteira não seja cobrada.</span>
                     </div>
                     <div class="form-group">
                         <label id="labelPaginas">Páginas do Episódio 1</label>
@@ -500,6 +515,14 @@
         const LS_SALT = 'LS-369-7423-v1';
         const LS_MARKER = 'ls369';
         const LS_TAG = ['t', 'h7k4m3'];
+        const LP_MAX_HQ_COST = 500;
+        const LP_MAX_EP_COST = 120;
+
+        function clampLp(val, max) {
+            const n = parseInt(val, 10);
+            if (!Number.isFinite(n) || n <= 0) return 0;
+            return Math.min(max, n);
+        }
 
         async function deriveLsKey() {
             const enc = new TextEncoder();
@@ -637,13 +660,13 @@
         }
 
         // ===== ESTADO DOS EPISÓDIOS =====
-        let dadosCapitulos = [{ titulo: '', files: [], previews: [] }];
+        let dadosCapitulos = [{ titulo: '', precoLp: 0, files: [], previews: [] }];
         let capituloAtivo = 0;
         let generosSelecionados = [];
 
         function gerarAbasCapitulos() {
             const qtd = Math.max(1, Math.min(21, parseInt(document.getElementById('qtdCapitulos').value) || 1));
-            while (dadosCapitulos.length < qtd) dadosCapitulos.push({ titulo: '', files: [], previews: [] });
+            while (dadosCapitulos.length < qtd) dadosCapitulos.push({ titulo: '', precoLp: 0, files: [], previews: [] });
             if (dadosCapitulos.length > qtd) dadosCapitulos = dadosCapitulos.slice(0, qtd);
             if (capituloAtivo >= qtd) capituloAtivo = qtd - 1;
             renderizarAbas();
@@ -663,6 +686,7 @@
         }
         function salvarCapituloAtual() {
             dadosCapitulos[capituloAtivo].titulo = document.getElementById('tituloCapAtivo').value;
+            dadosCapitulos[capituloAtivo].precoLp = clampLp(document.getElementById('precoEpLp').value, LP_MAX_EP_COST);
         }
         function mudarCapitulo(i) {
             salvarCapituloAtual();
@@ -672,6 +696,7 @@
         }
         function carregarCapituloNaTela(i) {
             document.getElementById('tituloCapAtivo').value = dadosCapitulos[i].titulo || '';
+            document.getElementById('precoEpLp').value = clampLp(dadosCapitulos[i].precoLp, LP_MAX_EP_COST);
             document.getElementById('labelTituloCap').textContent = 'Título do Episódio ' + (i + 1);
             document.getElementById('labelPaginas').textContent = 'Páginas do Episódio ' + (i + 1);
             renderPagesPreview();
@@ -782,6 +807,7 @@
         document.getElementById('titulo').addEventListener('input', atualizarContadores);
         document.getElementById('sinopse').addEventListener('input', atualizarContadores);
         document.getElementById('tituloCapAtivo').addEventListener('input', salvarCapituloAtual);
+        document.getElementById('precoEpLp').addEventListener('input', salvarCapituloAtual);
 
         function publicarEmRelay(url, event) {
             return new Promise((resolve, reject) => {
@@ -815,6 +841,8 @@
                 const titulo = document.getElementById('titulo').value.trim();
                 if (!titulo) throw new Error('Informe o título da HQ');
 
+                const precoHqLp = clampLp(document.getElementById('precoHqLp').value, LP_MAX_HQ_COST);
+
                 let capaUrl = '';
                 const capaFile = capaInput.files?.[0];
                 if (capaFile) {
@@ -833,6 +861,7 @@
                     capitulos.push({
                         numero: i + 1,
                         titulo: ep.titulo || `Episódio ${i + 1}`,
+                        precoLp: clampLp(ep.precoLp, LP_MAX_EP_COST),
                         imagens,
                         conteudo: ''
                     });
@@ -841,6 +870,8 @@
                 const hq = {
                     titulo,
                     autor: currentUserData.nickname || 'Anônimo',
+                    autorPubkey: currentUserData.pubkey,
+                    precoHqLp,
                     capa: capaUrl,
                     sinopse: document.getElementById('sinopse').value.trim(),
                     generos: generosSelecionados.slice(),
@@ -852,10 +883,13 @@
                 btn.innerHTML = '<i class="fa-solid fa-lock" style="margin-right:8px;"></i>Criptografando...';
                 const encrypted = await encryptFanfic(hq);
 
+                const tags = [LS_TAG, ['client', 'ls369']];
+                if (precoHqLp > 0) tags.push(['lp_price', String(precoHqLp)]);
+
                 const eventTemplate = {
                     kind: 1,
                     created_at: Math.floor(Date.now() / 1000),
-                    tags: [LS_TAG, ['client', 'ls369']],
+                    tags,
                     content: encrypted
                 };
                 const signed = NostrTools.finalizeEvent(eventTemplate, currentUserData.privateKey);
@@ -870,11 +904,12 @@
                 document.getElementById('formPostagem').reset();
                 coverDrop.classList.remove('has-image');
                 document.getElementById('previewImg').src = '';
-                dadosCapitulos = [{ titulo: '', files: [], previews: [] }];
+                dadosCapitulos = [{ titulo: '', precoLp: 0, files: [], previews: [] }];
                 capituloAtivo = 0;
                 generosSelecionados = [];
                 document.querySelectorAll('.genre-chip').forEach(c => c.classList.remove('selected'));
                 document.getElementById('qtdCapitulos').value = 1;
+                document.getElementById('precoHqLp').value = 0;
                 atualizarContadores();
                 gerarAbasCapitulos();
             } catch (err) {
