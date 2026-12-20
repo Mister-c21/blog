@@ -75,7 +75,7 @@
                 <label id="labelConteudoCap" for="conteudoCapAtivo">Conteúdo do Capítulo 1</label>
                 <textarea id="conteudoCapAtivo" placeholder="Cole o texto..." required></textarea>
             </div>
-            <div class="form-group">
+            <div class="form-group" id="grupoPrecoCap">
                 <label id="labelPrecoCap" for="precoCapAtivo">Preço do Capítulo 1 em LP (0 = livre, máx. 120)</label>
                 <input type="number" id="precoCapAtivo" min="0" max="120" value="0">
             </div>
@@ -410,17 +410,20 @@
         let dadosCapitulos = [{ titulo: '', conteudo: '', precoLp: 0 }];
         let capituloAtivo = 0;
 
-        function sincronizarBloqueioPrecoEpisodios() {
+        function sincronizarModoFicPaga() {
             const isPaidFanfic = clampFanficLp(document.getElementById('precoFanficLp')?.value) > 0;
-            const inputPrecoCap = document.getElementById('precoCapAtivo');
-            if (!inputPrecoCap) return;
+            const grupoPreco = document.getElementById('grupoPrecoCap');
+            const inputPreco = document.getElementById('precoCapAtivo');
             if (isPaidFanfic) {
-                dadosCapitulos.forEach(cap => { cap.precoLp = 0; });
-                inputPrecoCap.value = 0;
-                inputPrecoCap.disabled = true;
+                dadosCapitulos.forEach(c => { c.precoLp = 0; });
+                if (inputPreco) {
+                    inputPreco.value = 0;
+                    inputPreco.disabled = true;
+                }
+                if (grupoPreco) grupoPreco.style.display = 'none';
             } else {
-                inputPrecoCap.disabled = false;
-                inputPrecoCap.value = clampEpLp(dadosCapitulos[capituloAtivo]?.precoLp);
+                if (inputPreco) inputPreco.disabled = false;
+                if (grupoPreco) grupoPreco.style.display = 'flex';
             }
         }
 
@@ -429,6 +432,7 @@
             while (dadosCapitulos.length < qtd) dadosCapitulos.push({ titulo: '', conteudo: '', precoLp: 0 });
             if (dadosCapitulos.length > qtd) dadosCapitulos = dadosCapitulos.slice(0, qtd);
             if (capituloAtivo >= qtd) capituloAtivo = qtd - 1;
+            sincronizarModoFicPaga();
             renderizarAbas();
             carregarCapituloNaTela(capituloAtivo);
         }
@@ -461,13 +465,14 @@
             carregarCapituloNaTela(i);
         }
         function carregarCapituloNaTela(i) {
+            const isPaidFanfic = clampFanficLp(document.getElementById('precoFanficLp')?.value) > 0;
             document.getElementById('tituloCapAtivo').value = dadosCapitulos[i].titulo || '';
             document.getElementById('conteudoCapAtivo').value = dadosCapitulos[i].conteudo || '';
-            document.getElementById('precoCapAtivo').value = clampEpLp(dadosCapitulos[i].precoLp);
+            document.getElementById('precoCapAtivo').value = isPaidFanfic ? 0 : clampEpLp(dadosCapitulos[i].precoLp);
             document.getElementById('labelTituloCap').textContent = 'Título do Capítulo ' + (i + 1);
             document.getElementById('labelConteudoCap').textContent = 'Conteúdo do Capítulo ' + (i + 1);
             document.getElementById('labelPrecoCap').textContent = 'Preço do Capítulo ' + (i + 1) + ' em LP (0 = livre, máx. 120)';
-            sincronizarBloqueioPrecoEpisodios();
+            sincronizarModoFicPaga();
         }
         function atualizarPreview() {
             document.getElementById('previewTitulo').textContent = document.getElementById('titulo').value || 'Título da História';
@@ -507,7 +512,7 @@
         document.getElementById('precoFanficLp').addEventListener('input', () => {
             const precoFanfic = clampFanficLp(document.getElementById('precoFanficLp').value);
             document.getElementById('precoFanficLp').value = precoFanfic;
-            sincronizarBloqueioPrecoEpisodios();
+            sincronizarModoFicPaga();
             renderizarAbas();
         });
         document.getElementById('capaArquivo').addEventListener('change', carregarImagemPreview);
