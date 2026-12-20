@@ -136,6 +136,27 @@
             overflow: hidden;
             line-height: 1.35;
         }
+        .lp-paywall-box {
+            border: 1px solid var(--border-color);
+            background: var(--card-bg);
+            border-radius: 14px;
+            padding: 28px 22px;
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+        }
+        .lp-paywall-btn {
+            background: var(--primary-violet);
+            color: #fff;
+            border: none;
+            border-radius: 999px;
+            padding: 12px 24px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .lp-paywall-btn:hover { background: var(--primary-violet-hover); }
     </style>
 </head>
 <body>
@@ -271,12 +292,18 @@
 
     <script type="module">
         import * as NostrTools from 'https://esm.sh/nostr-tools@2.10.4';
+        import { hexToBytes } from 'https://esm.sh/@noble/hashes@1.4.0/utils';
 
         const LS_SALT = 'LS-369-7423-v1';
         const LS_MARKER = 'ls369';
         const LS_TAG_VALUE = 'x7k4m3';
         const RELAYS = ['wss://relay.damus.io','wss://nos.lol','wss://relay.nostr.band','wss://relay.primal.net'];
         const pool = new NostrTools.SimplePool();
+
+        // LP fanfic config (limite 120 LP por episódio)
+        const LP_MAX_EP_COST = 120;
+        const LP_WALLET_D_TAG = 'lorepoints_wallet_v1';
+        const LP_FANFIC_TX_D_PREFIX = 'lp-fanfic-tx-v1:';
 
         // Parceiros (MarketAds)
         let partnerCampaigns = [];
@@ -287,6 +314,176 @@
             const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
             return String(text ?? '').replace(/[&<>"']/g, m => map[m]);
         }
+
+        function clampEpLp(val) {
+            const n = parseInt(val, 10);
+            if (!Number.isFinite(n) || n <= 0) return 0;
+            return Math.min(LP_MAX_EP_COST, n);
+        }
+
+        function getSession() {
+            try {
+                const s = JSON.parse(localStorage.getItem('nostr_session') || 'null');
+                if (!s?.privateKeyHex || !s?.pubkey) return null;
+                return {
+                    pubkey: String(s.pubkey).trim().toLowerCase(),
+                    privateKey: hexToBytes(String(s.privateKeyHex).trim().toLowerCase().replace(/^0x/, ''))
+                };
+            } catch (_) { return null; }
+        }
+
+        function lpBalanceKey(pubkey) {
+            return 'lorepoints_credits_balance_' + String(pubkey || '').trim().toLowerCase();
+        }
+        function lpHistoryKey(pubkey) {
+            return 'lorepoints_credits_history_' + String(pubkey || '').trim().toLowerCase();
+        }
+        function getLpBalance(pubkey) {
+            const n = Number(localStorage.getItem(lpBalanceKey(pubkey)));
+            return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+        }
+        function setLpBalance(pubkey, val) {
+            const safe = Math.max(0, Math.floor(Number(val) || 0));
+            localStorage.setItem(lpBalanceKey(pubkey), String(safe));
+            return safe;
+        }
+        function getLpHistory(pubkey) {
+            try {
+                const raw = localStorage.getItem(lpHistoryKey(pubkey));
+                const arr = raw ? JSON.parse(raw) : [];
+                return Array.isArray(arr) ? arr : [];
+            } catch (_) { return []; }
+        }
+        function appendLpHistory(pubkey, entry) {
+            const next = [entry, ...getLpHistory(pubkey)].slice(0, 50);
+            localStorage.setItem(lpHistoryKey(pubkey), JSON.stringify(next));
+            return next;
+        }
+        function unlockedEpisodesKey(pubkey, fanficId) {
+            return `lp_fanfic_unlocked_${String(pubkey || '').toLowerCase()}_${fanficId}`;
+        }
+        function isEpisodeUnlocked(fanficId, capNumero) {
+            const session = getSession();
+            if (!session) return false;
+            if (currentFanfic?.autorPubkey && String(currentFanfic.autorPubkey).toLowerCase() === session.pubkey) return true;
+            try {
+                const arr = JSON.parse(localStorage.getItem(unlockedEpisodesKey(session.pubkey, fanficId)) || '[]');
+                return Array.isArray(arr) && arr.includes(Number(capNumero));
+            } catch (_) { return false; }
+        }
+        function markEpisodeUnlocked(fanficId, capNumero) {
+            const session = getSession();
+            if (!session) return;
+            const key = unlockedEpisodesKey(session.pubkey, fanficId);
+            let arr = [];
+            try { arr = JSON.parse(localStorage.getItem(key) || '[]'); } catch (_) {}
+            if (!Array.isArray(arr)) arr = [];
+            if (!arr.includes(Number(capNumero))) arr.push(Number(capNumero));
+            localStorage.setItem(key, JSON.stringify(arr));
+        }
+        async function publishWalletSnapshot(session, balance, history) {
+            if (!session?.privateKey || !session?.pubkey) return;
+            const ev = NostrTools.finalizeEvent({
+                kind: 30078,
+                created_at: Math.floor(Date.now() / 1000),
+                tags: [['d', LP_WALLET_D_TAG]],
+                content: JSON.stringify({
+                    balance: Math.max(0, Math.floor(Number(balance) || 0)),
+                    history: Array.isArray(history) ? history.slice(0, 15) : [],
+                    updatedAt: Math.floor(Date.now() / 1000)
+                })
+            }, session.privateKey);
+            await Promise.allSettled(pool.publish(RELAYS, ev));
+        }
+        async function creditAuthorSalesIfLogged() {
+            const session = getSession();
+            if (!session) return;
+            const seenKey = 'lp_fanfic_credited_txs_' + session.pubkey;
+            let seen = new Set();
+            try { seen = new Set(JSON.parse(localStorage.getItem(seenKey) || '[]')); } catch (_) {}
+            const events = await pool.querySync(RELAYS, {
+                kinds: [30078],
+                '#p': [session.pubkey],
+                '#t': ['lorepoints-fanfic-tx'],
+                limit: 200
+            }) || [];
+            let totalCredit = 0;
+            for (const ev of events) {
+                if (!ev?.id || seen.has(ev.id)) continue;
+                try {
+                    const p = JSON.parse(ev.content || '{}');
+                    if (p.type !== 'fanfic_episode_lp' || String(p.to || '').toLowerCase() !== session.pubkey) continue;
+                    const amt = clampEpLp(p.amount);
+                    if (amt > 0) { totalCredit += amt; seen.add(ev.id); }
+                } catch (_) {}
+            }
+            if (totalCredit > 0) {
+                const nextBal = setLpBalance(session.pubkey, getLpBalance(session.pubkey) + totalCredit);
+                localStorage.setItem(seenKey, JSON.stringify(Array.from(seen)));
+                const nowLabel = new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+                const hist = appendLpHistory(session.pubkey, {
+                    title: `Receita fanfic (${totalCredit} LP)`,
+                    totalCredits: totalCredit,
+                    price: 0,
+                    method: 'LorePoints',
+                    date: nowLabel,
+                    ref: `fanfic_payout_${Date.now()}`
+                });
+                await publishWalletSnapshot(session, nextBal, hist);
+            }
+        }
+        window.payAndUnlockEpisode = async function(capNumero, precoRaw) {
+            const session = getSession();
+            if (!session) return alert('Faça login no Nostr para pagar episódios em LP.');
+            const authorPubkey = String(currentFanfic?.autorPubkey || currentFanfic?.pubkey || '').trim().toLowerCase();
+            if (!authorPubkey) return alert('Autor da fanfic não encontrado.');
+            const amount = clampEpLp(precoRaw);
+            if (amount <= 0) {
+                markEpisodeUnlocked(currentFanfic.id, capNumero);
+                renderChapter(currentChapterIndex);
+                return;
+            }
+            const bal = getLpBalance(session.pubkey);
+            if (bal < amount) {
+                return alert(`Saldo insuficiente: você tem ${bal} LP e precisa de ${amount} LP.`);
+            }
+            const nextBal = setLpBalance(session.pubkey, bal - amount);
+            const nowLabel = new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+            const hist = appendLpHistory(session.pubkey, {
+                title: `Episódio ${capNumero} · ${currentFanfic.titulo}`,
+                totalCredits: -amount,
+                price: 0,
+                method: 'LorePoints',
+                date: nowLabel,
+                ref: `fanfic_${currentFanfic.id}_ep_${capNumero}_${Date.now()}`
+            });
+            const txId = `${currentFanfic.id}:ep:${capNumero}:${session.pubkey.slice(0, 12)}:${Date.now()}`;
+            const txEv = NostrTools.finalizeEvent({
+                kind: 30078,
+                created_at: Math.floor(Date.now() / 1000),
+                tags: [
+                    ['d', LP_FANFIC_TX_D_PREFIX + txId],
+                    ['p', authorPubkey],
+                    ['t', 'lorepoints-fanfic-tx']
+                ],
+                content: JSON.stringify({
+                    type: 'fanfic_episode_lp',
+                    fanficId: currentFanfic.id,
+                    capitulo: capNumero,
+                    amount,
+                    from: session.pubkey,
+                    to: authorPubkey
+                })
+            }, session.privateKey);
+            const res = await Promise.allSettled(pool.publish(RELAYS, txEv));
+            if (!res.some(r => r.status === 'fulfilled')) {
+                setLpBalance(session.pubkey, bal);
+                return alert('Falha ao publicar transferência de LP nos relays.');
+            }
+            await publishWalletSnapshot(session, nextBal, hist);
+            markEpisodeUnlocked(currentFanfic.id, capNumero);
+            renderChapter(currentChapterIndex);
+        };
 
         function parseCampaignFromEvent(ev) {
             try {
@@ -457,6 +654,7 @@
                     id: ev.id,
                     titulo: data.titulo || 'Sem título',
                     autor: data.autor || 'Anônimo',
+                    autorPubkey: data.autorPubkey || ev.pubkey,
                     capa: data.capa || '',
                     capitulos: Array.isArray(data.capitulos) ? data.capitulos : [],
                     data: data.data || '',
@@ -500,17 +698,34 @@
             if (!chaptersData.length) return;
             currentChapterIndex = Math.max(0, Math.min(index, chaptersData.length - 1));
             const chap = chaptersData[currentChapterIndex];
+            const precoLp = clampEpLp(chap.precoLp);
+            const capNum = chap.numero || (currentChapterIndex + 1);
+            const unlocked = precoLp === 0 || isEpisodeUnlocked(currentFanfic.id, capNum);
+
             document.getElementById('ficTitleSmall').textContent =
                 `${currentFanfic.titulo}${currentFanfic.autor ? ' • ' + currentFanfic.autor : ''}`;
             const titleEl = document.getElementById('mainChapterTitle');
             titleEl.className = 'chapter-title';
             titleEl.textContent = chap.titulo || `Capítulo ${currentChapterIndex + 1}`;
             const bodyEl = document.getElementById('mainChapterBody');
-            const texto = chap.conteudo || '';
-            const pars = texto.split(/\n\s*\n/).filter(p => p.trim());
-            bodyEl.innerHTML = pars.length
-                ? pars.map(p => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join('')
-                : `<p>${texto.replace(/\n/g, '<br>')}</p>`;
+
+            if (!unlocked) {
+                const session = getSession();
+                const saldo = session ? getLpBalance(session.pubkey) : 0;
+                bodyEl.innerHTML = `
+                    <div class="lp-paywall-box">
+                        <i class="fa-solid fa-lock" style="font-size:1.8rem;color:var(--primary-violet)"></i>
+                        <strong>Capítulo bloqueado · ${precoLp} LP</strong>
+                        <p style="margin:0;color:var(--text-muted);font-size:.95rem">Seu saldo: <b>${saldo} LP</b>. O pagamento vai direto para a conta do autor.</p>
+                        <button type="button" class="lp-paywall-btn" onclick="payAndUnlockEpisode(${capNum}, ${precoLp})">Desbloquear por ${precoLp} LP</button>
+                    </div>`;
+            } else {
+                const texto = chap.conteudo || '';
+                const pars = texto.split(/\n\s*\n/).filter(p => p.trim());
+                bodyEl.innerHTML = pars.length
+                    ? pars.map(p => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join('')
+                    : `<p>${texto.replace(/\n/g, '<br>')}</p>`;
+            }
             document.getElementById('btnPrevChapter').disabled = currentChapterIndex === 0;
             document.getElementById('btnNextChapter').disabled = currentChapterIndex >= chaptersData.length - 1;
             document.getElementById('playerChapterTitle').textContent = chap.titulo || `Capítulo ${currentChapterIndex + 1}`;
@@ -535,6 +750,7 @@
 
         (async () => {
             bootPartnerCampaigns();
+            creditAuthorSalesIfLogged().catch(() => {});
             const id = getIdFromUrl();
             if (!id) {
                 document.getElementById('ficTitleSmall').textContent = 'Erro';
@@ -553,10 +769,12 @@
             }
             fetchAuthorProfile(currentFanfic.pubkey);
             chaptersData = (currentFanfic.capitulos || []).map((c, i) => ({
+                numero: c.numero || i + 1,
                 titulo: c.titulo || `Capítulo ${c.numero || i + 1}`,
-                conteudo: c.conteudo || ''
+                conteudo: c.conteudo || '',
+                precoLp: clampEpLp(c.precoLp)
             }));
-            if (!chaptersData.length) chaptersData = [{ titulo: 'Capítulo 1', conteudo: 'Sem capítulos.' }];
+            if (!chaptersData.length) chaptersData = [{ numero: 1, titulo: 'Capítulo 1', conteudo: 'Sem capítulos.', precoLp: 0 }];
             setupNavigation();
             updateCreatorUI();
             renderChapter(0);
