@@ -233,6 +233,30 @@
             grid-column: 1 / -1;
             margin-bottom: 4px;
         }
+        .network-notice {
+            border: 1px solid #f0c2c2;
+            background: #fff6f6;
+            color: #8a1f1f;
+            border-radius: 10px;
+            padding: 14px 18px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            font-size: 14px;
+            font-weight: 600;
+        }
+        .network-retry-btn {
+            border: none;
+            background: #8a2be2;
+            color: #fff;
+            border-radius: 999px;
+            padding: 8px 16px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+        }
     </style>
 </head>
 <body>
@@ -321,6 +345,11 @@
         const LS_MARKER = 'ls369';
         const LS_TAG_VALUE = 'x7k4m3';
 
+        const CACHE_TTL_MS = 5 * 60 * 1000;
+        const FICS_CACHE_KEY = 'ls_fics_cache_v1';
+        const ADS_CACHE_KEY = 'ls_partner_ads_cache_v1';
+        const RELAY_QUERY_TIMEOUT_MS = 6500;
+
         async function deriveLsKey() {
             const enc = new TextEncoder();
             const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(LS_SALT), 'PBKDF2', false, ['deriveKey']);
@@ -352,6 +381,7 @@
         let currentUserData = { pubkey: '', privateKey: null, nickname: '', avatarUrl: '' };
         let allFics = [], minhasFics = [], recentesFics = [];
         let currentSearchQuery = '';
+        let networkErrorMessage = '';
 
         // Parceiros (MarketAds)
         const PARTNER_EVERY_CARDS = 6;
@@ -362,6 +392,41 @@
         function escapeHtml(text) {
             const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
             return String(text ?? '').replace(/[&<>"']/g, m => map[m]);
+        }
+
+        function readCache(key, allowExpired = false) {
+            try {
+                const raw = localStorage.getItem(key);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (!parsed || !Array.isArray(parsed.data) || typeof parsed.savedAt !== 'number') return null;
+                const isFresh = (Date.now() - parsed.savedAt) <= CACHE_TTL_MS;
+                if (!isFresh && !allowExpired) return null;
+                return { data: parsed.data, savedAt: parsed.savedAt, isFresh };
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function writeCache(key, data) {
+            try {
+                localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), data }));
+            } catch (_) {}
+        }
+
+        async function queryRelaysSafe(filter) {
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                throw new Error('Sem conexão com a internet.');
+            }
+            const queryPromise = pool.querySync(RELAYS, filter);
+            const timeoutPromise = new Promise((_, reject) => {
+                setTimeout(() => reject(new Error('Tempo limite excedido ao responder dos relays.')), RELAY_QUERY_TIMEOUT_MS);
+            });
+            const events = await Promise.race([queryPromise, timeoutPromise]);
+            if (!Array.isArray(events)) {
+                throw new Error('Resposta inválida recebida da rede.');
+            }
+            return events;
         }
 
         function parseCampaignFromEvent(ev) {
@@ -392,12 +457,16 @@
             return true;
         }
 
-        async function fetchNetworkCampaigns(limit = 20) {
+        async function fetchNetworkCampaigns(limit = 20, { force = false } = {}) {
+            const cached = readCache(ADS_CACHE_KEY, true);
+            if (!force && cached?.isFresh) {
+                return cached.data.slice(0, limit);
+            }
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [1], '#t': ['marketads'], limit: 80 });
+                const events = await queryRelaysSafe({ kinds: [1], '#t': ['marketads'], limit: 80 });
                 const list = [];
                 const seen = new Set();
-                (events || [])
+                events
                     .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
                     .forEach(ev => {
                         const tags = ev.tags || [];
@@ -417,10 +486,12 @@
                     if (lb !== la) return lb - la;
                     return (b.created_at || 0) - (a.created_at || 0);
                 });
-                return list.slice(0, limit);
+                const sliced = list.slice(0, limit);
+                if (sliced.length) writeCache(ADS_CACHE_KEY, sliced);
+                return sliced;
             } catch (e) {
                 console.error('Falha ao carregar destaques:', e);
-                return [];
+                return cached?.data ? cached.data.slice(0, limit) : [];
             }
         }
 
@@ -491,11 +562,13 @@
             return html;
         }
 
-        async function bootPartnerCampaigns() {
-            partnerCampaigns = await fetchNetworkCampaigns(20);
-            setInterval(async () => {
-                partnerCampaigns = await fetchNetworkCampaigns(20);
-            }, 3 * 60 * 1000);
+        async function bootPartnerCampaigns({ force = false } = {}) {
+            partnerCampaigns = await fetchNetworkCampaigns(20, { force });
+            if (!bootPartnerCampaigns._timer) {
+                bootPartnerCampaigns._timer = setInterval(async () => {
+                    partnerCampaigns = await fetchNetworkCampaigns(20, { force: true });
+                }, 3 * 60 * 1000);
+            }
         }
 
         function getFicsSkeletonHtml(rows = 2, cardsPerRow = 6) {
@@ -536,14 +609,22 @@
             img.style.backgroundImage = `url('${currentUserData.avatarUrl || 'https://api.dicebear.com/7.x/bottts/svg?seed=Fics'}')`;
         }
 
-        async function fetchLoreSpaceFics() {
+        async function fetchLoreSpaceFics({ force = false } = {}) {
+            networkErrorMessage = '';
+            const cached = readCache(FICS_CACHE_KEY, true);
+            if (!force && cached?.isFresh) {
+                return cached.data;
+            }
             try {
-                const events = await pool.querySync(RELAYS, {
+                const events = await queryRelaysSafe({
                     kinds: [1],
                     '#t': [LS_TAG_VALUE],
                     limit: 200
                 });
-                if (!events?.length) return [];
+                if (!events.length) {
+                    if (cached?.data?.length) return cached.data;
+                    return [];
+                }
                 events.sort((a, b) => b.created_at - a.created_at);
                 const fics = [];
                 const seen = new Set();
@@ -568,9 +649,12 @@
                         created_at: ev.created_at
                     });
                 }
+                if (fics.length) writeCache(FICS_CACHE_KEY, fics);
                 return fics;
             } catch (e) {
                 console.error(e);
+                networkErrorMessage = e?.message || 'Erro de conexão ou resposta da rede.';
+                if (cached?.data?.length) return cached.data;
                 return [];
             }
         }
@@ -616,12 +700,25 @@
             feed.innerHTML = '';
             partnerCursor = 0;
 
+            if (networkErrorMessage) {
+                const notice = document.createElement('div');
+                notice.className = 'network-notice';
+                notice.innerHTML = `
+                    <span><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(networkErrorMessage)}${allFics.length ? ' Exibindo dados em cache.' : ''}</span>
+                    <button type="button" class="network-retry-btn" id="retryNetworkBtn">Tentar novamente</button>`;
+                feed.appendChild(notice);
+                notice.querySelector('#retryNetworkBtn')?.addEventListener('click', () => loadFicsFeed({ force: true }));
+            }
+
             const q = currentSearchQuery;
 
             if (q) {
                 const results = filterFics(allFics, q);
                 if (!results.length) {
-                    feed.innerHTML = `<p style="color:#888;text-align:center;padding:40px 0;">Nenhum resultado para "<strong>${q.replace(/</g,'&lt;')}</strong>".</p>`;
+                    const empty = document.createElement('p');
+                    empty.style.cssText = 'color:#888;text-align:center;padding:40px 0;';
+                    empty.innerHTML = `Nenhum resultado para "<strong>${escapeHtml(q)}</strong>".`;
+                    feed.appendChild(empty);
                     return;
                 }
                 const row = document.createElement('div');
@@ -668,8 +765,11 @@
                 }
                 addRow('Minhas Fics', minhasFics);
             }
-            if (!feed.children.length) {
-                feed.innerHTML = '<p style="color:#888;text-align:center;padding:40px 0;">Nenhuma fanfic encontrada.</p>';
+            if (!allFics.length && !networkErrorMessage) {
+                const empty = document.createElement('p');
+                empty.style.cssText = 'color:#888;text-align:center;padding:40px 0;';
+                empty.textContent = 'Nenhuma fanfic encontrada.';
+                feed.appendChild(empty);
             }
             bindPartnerSlotClicks(feed);
         }
@@ -723,17 +823,31 @@
             });
         }
 
+        async function loadFicsFeed({ force = false } = {}) {
+            const feed = document.getElementById('wattpadFeed');
+            const cachedFics = readCache(FICS_CACHE_KEY, true);
+            if (!allFics.length && cachedFics?.data?.length) {
+                allFics = cachedFics.data;
+                recentesFics = allFics.slice(0, 30);
+                if (isUserLoggedIn()) minhasFics = allFics.filter(f => f.pubkey === currentUserData.pubkey);
+                renderFeed();
+            } else if (feed && !allFics.length) {
+                feed.innerHTML = getFicsSkeletonHtml(2, 6);
+            }
+
+            await bootPartnerCampaigns({ force });
+            const freshFics = await fetchLoreSpaceFics({ force });
+            if (freshFics.length || !allFics.length) {
+                allFics = freshFics;
+                recentesFics = allFics.slice(0, 30);
+                if (isUserLoggedIn()) minhasFics = allFics.filter(f => f.pubkey === currentUserData.pubkey);
+            }
+            renderFeed();
+        }
+
         loadSessionFromNostr();
         updateProfileUI();
-        (async () => {
-            const feed = document.getElementById('wattpadFeed');
-            if (feed) feed.innerHTML = getFicsSkeletonHtml(2, 6);
-            await bootPartnerCampaigns();
-            allFics = await fetchLoreSpaceFics();
-            recentesFics = allFics.slice(0, 30);
-            if (isUserLoggedIn()) minhasFics = allFics.filter(f => f.pubkey === currentUserData.pubkey);
-            renderFeed();
-        })();
+        loadFicsFeed();
     </script>
 </body>
 </html>
