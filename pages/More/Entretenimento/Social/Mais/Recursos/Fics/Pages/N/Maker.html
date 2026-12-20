@@ -48,6 +48,10 @@
                 <input type="text" id="titulo" placeholder="Dê um título cativante..." required>
             </div>
             <div class="form-group">
+                <label for="precoFanficLp">Preço da Fanfic Completa em LP (0 = livre, máx. 500 · episódios grátis)</label>
+                <input type="number" id="precoFanficLp" min="0" max="500" value="0">
+            </div>
+            <div class="form-group">
                 <label for="capaArquivo">Imagem de Capa</label>
                 <input type="file" id="capaArquivo" accept="image/*">
             </div>
@@ -91,6 +95,7 @@
         const LS_TAG = ['t', 'x7k4m3'];
 
         const LP_MAX_EP_COST = 120;
+        const LP_MAX_FANFIC_COST = 500;
         const LP_WALLET_D_TAG = 'lorepoints_wallet_v1';
         const LP_FANFIC_TX_D_PREFIX = 'lp-fanfic-tx-v1:';
         const LP_FANFIC_TX_TAG = ['t', 'lorepoints-fanfic-tx'];
@@ -139,6 +144,11 @@
             const n = parseInt(val, 10);
             if (!Number.isFinite(n) || n <= 0) return 0;
             return Math.min(LP_MAX_EP_COST, n);
+        }
+        function clampFanficLp(val) {
+            const n = parseInt(val, 10);
+            if (!Number.isFinite(n) || n <= 0) return 0;
+            return Math.min(LP_MAX_FANFIC_COST, n);
         }
         function lpBalanceStorageKey(pubkey) {
             return 'lorepoints_credits_balance_' + String(pubkey || '').trim().toLowerCase();
@@ -289,8 +299,10 @@
                 if (!ev?.id || seen.has(ev.id)) continue;
                 try {
                     const p = JSON.parse(ev.content || '{}');
-                    if (p.type !== 'fanfic_episode_lp' || String(p.to || '').toLowerCase() !== authorKey) continue;
-                    const amt = clampEpLp(p.amount);
+                    const isValidType = p.type === 'fanfic_episode_lp' || p.type === 'fanfic_full_lp';
+                    const maxCap = p.type === 'fanfic_full_lp' ? LP_MAX_FANFIC_COST : LP_MAX_EP_COST;
+                    if (!isValidType || String(p.to || '').toLowerCase() !== authorKey) continue;
+                    const amt = Math.max(0, Math.min(maxCap, Math.floor(Number(p.amount) || 0)));
                     if (amt > 0) {
                         totalCredit += amt;
                         seen.add(ev.id);
@@ -317,7 +329,9 @@
         }
         window.LoreSpaceFanficLP = {
             MAX_EP_COST: LP_MAX_EP_COST,
+            MAX_FANFIC_COST: LP_MAX_FANFIC_COST,
             clampEpLp,
+            clampFanficLp,
             getBalance: () => getLpWalletBalance(currentUserData.pubkey),
             payEpisode: payFanficEpisodeLp,
             creditAuthorSales: creditAuthorFanficSales
@@ -407,11 +421,12 @@
         function renderizarAbas() {
             const c = document.getElementById('toptabsContainer');
             c.innerHTML = '';
+            const precoFanfic = clampFanficLp(document.getElementById('precoFanficLp')?.value);
             dadosCapitulos.forEach((cap, i) => {
                 const b = document.createElement('button');
                 b.type = 'button';
                 b.className = 'tab-btn' + (i === capituloAtivo ? ' active' : '');
-                const preco = clampEpLp(cap.precoLp);
+                const preco = precoFanfic > 0 ? 0 : clampEpLp(cap.precoLp);
                 b.textContent = preco > 0 ? `Capítulo ${i + 1} (${preco} LP)` : `Capítulo ${i + 1} (Livre)`;
                 b.onclick = () => mudarCapitulo(i);
                 c.appendChild(b);
@@ -473,6 +488,11 @@
 
         document.getElementById('qtdCapitulos').addEventListener('input', gerarAbasCapitulos);
         document.getElementById('titulo').addEventListener('input', atualizarPreview);
+        document.getElementById('precoFanficLp').addEventListener('input', () => {
+            const precoFanfic = clampFanficLp(document.getElementById('precoFanficLp').value);
+            document.getElementById('precoFanficLp').value = precoFanfic;
+            renderizarAbas();
+        });
         document.getElementById('capaArquivo').addEventListener('change', carregarImagemPreview);
         document.getElementById('tituloCapAtivo').addEventListener('input', salvarCapituloAtual);
         document.getElementById('conteudoCapAtivo').addEventListener('input', salvarCapituloAtual);
@@ -496,16 +516,18 @@
                     btn.textContent = 'Enviando capa...';
                     capaUrl = await uploadCoverImage(capaFile);
                 }
+                const precoFanficLp = clampFanficLp(document.getElementById('precoFanficLp').value);
                 const fanfic = {
                     titulo: document.getElementById('titulo').value,
                     autor: currentUserData.nickname || 'Anônimo',
                     autorPubkey: currentUserData.pubkey,
+                    precoFanficLp,
                     capa: capaUrl,
                     capitulos: dadosCapitulos.map((c, i) => ({
                         numero: i + 1,
                         titulo: c.titulo,
                         conteudo: c.conteudo,
-                        precoLp: clampEpLp(c.precoLp)
+                        precoLp: precoFanficLp > 0 ? 0 : clampEpLp(c.precoLp)
                     })),
                     data: new Date().toLocaleDateString()
                 };
@@ -524,6 +546,7 @@
                 if (!ok) throw new Error('Nenhum relay aceitou o evento');
                 alert('Fanfic publicada com sucesso (criptografada)!\nRelays: ' + ok + '/' + RELAYS.length);
                 document.getElementById('formPostagem').reset();
+                document.getElementById('precoFanficLp').value = 0;
                 document.getElementById('previewImg').style.display = 'none';
                 dadosCapitulos = [{ titulo: '', conteudo: '', precoLp: 0 }];
                 capituloAtivo = 0;
