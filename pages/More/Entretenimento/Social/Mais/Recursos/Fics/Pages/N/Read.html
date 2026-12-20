@@ -298,6 +298,7 @@
         const LS_MARKER = 'ls369';
         const LS_TAG_VALUE = 'x7k4m3';
         const RELAYS = ['wss://relay.damus.io','wss://nos.lol','wss://relay.nostr.band','wss://relay.primal.net'];
+        const RELAY_TIMEOUT_MS = 7000;
         const pool = new NostrTools.SimplePool();
 
         // LP fanfic config (limite 120 LP por episódio)
@@ -313,6 +314,44 @@
         function escapeHtml(text) {
             const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
             return String(text ?? '').replace(/[&<>"']/g, m => map[m]);
+        }
+
+        async function queryRelaysWithTimeout(filter, timeoutMs = RELAY_TIMEOUT_MS) {
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                throw new Error('Sem conexão com a internet.');
+            }
+            let timerId;
+            const timeoutPromise = new Promise((_, reject) => {
+                timerId = setTimeout(() => reject(new Error('Tempo limite excedido ao aguardar resposta da rede.')), timeoutMs);
+            });
+            try {
+                const events = await Promise.race([pool.querySync(RELAYS, filter), timeoutPromise]);
+                if (!Array.isArray(events)) {
+                    throw new Error('Resposta inválida da rede.');
+                }
+                return events;
+            } finally {
+                clearTimeout(timerId);
+            }
+        }
+
+        function renderNetworkError(message, onRetry) {
+            document.getElementById('ficTitleSmall').textContent = 'Rede';
+            const titleEl = document.getElementById('mainChapterTitle');
+            titleEl.className = 'chapter-title';
+            titleEl.textContent = 'Falha na conexão';
+            const bodyEl = document.getElementById('mainChapterBody');
+            bodyEl.innerHTML = `
+                <div class="lp-paywall-box">
+                    <i class="fa-solid fa-wifi" style="font-size:1.8rem;color:var(--primary-violet)"></i>
+                    <strong>Não foi possível carregar a fanfic</strong>
+                    <p style="margin:0;color:var(--text-muted);font-size:.95rem">${escapeHtml(message || 'Erro de conexão ou demora na resposta dos relays.')}</p>
+                    <button type="button" class="lp-paywall-btn" id="btnRetryReaderNetwork">Tentar novamente</button>
+                </div>`;
+            const retryBtn = document.getElementById('btnRetryReaderNetwork');
+            if (retryBtn && typeof onRetry === 'function') {
+                retryBtn.onclick = onRetry;
+            }
         }
 
         function clampEpLp(val) {
@@ -401,12 +440,12 @@
             const seenKey = 'lp_fanfic_credited_txs_' + session.pubkey;
             let seen = new Set();
             try { seen = new Set(JSON.parse(localStorage.getItem(seenKey) || '[]')); } catch (_) {}
-            const events = await pool.querySync(RELAYS, {
+            const events = await queryRelaysWithTimeout({
                 kinds: [30078],
                 '#p': [session.pubkey],
                 '#t': ['lorepoints-fanfic-tx'],
                 limit: 200
-            }) || [];
+            });
             let totalCredit = 0;
             for (const ev of events) {
                 if (!ev?.id || seen.has(ev.id)) continue;
@@ -515,7 +554,7 @@
 
         async function fetchNetworkCampaigns(limit = 20) {
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [1], '#t': ['marketads'], limit: 80 });
+                const events = await queryRelaysWithTimeout({ kinds: [1], '#t': ['marketads'], limit: 80 });
                 const list = [];
                 const seen = new Set();
                 (events || [])
@@ -642,34 +681,36 @@
         }
 
         async function fetchFanficById(targetId) {
-            if (!targetId) return null;
+            if (!targetId) return { error: 'ID não informado.' };
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [1], '#t': [LS_TAG_VALUE], limit: 200 });
-                if (!events?.length) return null;
+                const events = await queryRelaysWithTimeout({ kinds: [1], '#t': [LS_TAG_VALUE], limit: 200 });
+                if (!events?.length) return { error: 'Nenhuma resposta dos relays para esta fanfic.' };
                 const ev = events.find(e => e.id === targetId);
-                if (!ev) return null;
+                if (!ev) return { error: 'Fanfic não encontrada nos relays.' };
                 const data = await decryptFanfic(ev.content);
-                if (!data) return null;
+                if (!data) return { error: 'Não foi possível descriptografar esta fanfic.' };
                 return {
-                    id: ev.id,
-                    titulo: data.titulo || 'Sem título',
-                    autor: data.autor || 'Anônimo',
-                    autorPubkey: data.autorPubkey || ev.pubkey,
-                    capa: data.capa || '',
-                    capitulos: Array.isArray(data.capitulos) ? data.capitulos : [],
-                    data: data.data || '',
-                    pubkey: ev.pubkey
+                    fanfic: {
+                        id: ev.id,
+                        titulo: data.titulo || 'Sem título',
+                        autor: data.autor || 'Anônimo',
+                        autorPubkey: data.autorPubkey || ev.pubkey,
+                        capa: data.capa || '',
+                        capitulos: Array.isArray(data.capitulos) ? data.capitulos : [],
+                        data: data.data || '',
+                        pubkey: ev.pubkey
+                    }
                 };
             } catch (e) {
                 console.error(e);
-                return null;
+                return { error: e?.message || 'Erro de conexão com a rede.' };
             }
         }
 
         async function fetchAuthorProfile(pubkey) {
             if (!pubkey) return;
             try {
-                const events = await pool.querySync(RELAYS, { kinds: [0], authors: [pubkey], limit: 5 });
+                const events = await queryRelaysWithTimeout({ kinds: [0], authors: [pubkey], limit: 5 });
                 if (!events?.length) return;
                 events.sort((a, b) => b.created_at - a.created_at);
                 let data = {};
@@ -748,9 +789,7 @@
             };
         }
 
-        (async () => {
-            bootPartnerCampaigns();
-            creditAuthorSalesIfLogged().catch(() => {});
+        async function initReader() {
             const id = getIdFromUrl();
             if (!id) {
                 document.getElementById('ficTitleSmall').textContent = 'Erro';
@@ -759,14 +798,22 @@
                 document.getElementById('mainChapterBody').innerHTML = '<p>ID não informado.</p>';
                 return;
             }
-            currentFanfic = await fetchFanficById(id);
-            if (!currentFanfic) {
-                document.getElementById('ficTitleSmall').textContent = 'Erro';
-                document.getElementById('mainChapterTitle').className = 'chapter-title';
-                document.getElementById('mainChapterTitle').textContent = 'Fanfic não encontrada';
-                document.getElementById('mainChapterBody').innerHTML = '<p>Não foi possível descriptografar esta fanfic.</p>';
+            document.getElementById('ficTitleSmall').textContent = 'Carregando...';
+            const titleEl = document.getElementById('mainChapterTitle');
+            titleEl.className = 'chapter-title skeleton skeleton-title';
+            titleEl.textContent = '';
+            document.getElementById('mainChapterBody').innerHTML = `
+                <div class="skeleton skeleton-text"></div>
+                <div class="skeleton skeleton-text"></div>
+                <div class="skeleton skeleton-text"></div>
+                <div class="skeleton skeleton-text" style="width:60%"></div>`;
+
+            const result = await fetchFanficById(id);
+            if (!result?.fanfic) {
+                renderNetworkError(result?.error || 'Falha na conexão com a rede.', initReader);
                 return;
             }
+            currentFanfic = result.fanfic;
             fetchAuthorProfile(currentFanfic.pubkey);
             chaptersData = (currentFanfic.capitulos || []).map((c, i) => ({
                 numero: c.numero || i + 1,
@@ -778,6 +825,12 @@
             setupNavigation();
             updateCreatorUI();
             renderChapter(0);
+        }
+
+        (async () => {
+            bootPartnerCampaigns();
+            creditAuthorSalesIfLogged().catch(() => {});
+            await initReader();
         })();
 
         window.toggleFabMenu = function() {
