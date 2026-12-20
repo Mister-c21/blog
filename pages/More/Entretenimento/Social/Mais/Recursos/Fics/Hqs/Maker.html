@@ -481,7 +481,7 @@
                         <label id="labelTituloCap" for="tituloCapAtivo">Título do Episódio 1</label>
                         <input type="text" id="tituloCapAtivo" placeholder="Ex: O Despertar" required>
                     </div>
-                    <div class="form-group">
+                    <div class="form-group" id="epLpGroup">
                         <label for="precoEpLp">Preço do episódio em LP (opcional, máx. 120)</label>
                         <input type="number" id="precoEpLp" min="0" max="120" value="0" placeholder="0 = gratuito">
                         <span class="lp-hint">Custo individual para desbloquear este episódio caso a HQ inteira não seja cobrada.</span>
@@ -522,6 +522,19 @@
             const n = parseInt(val, 10);
             if (!Number.isFinite(n) || n <= 0) return 0;
             return Math.min(max, n);
+        }
+
+        function syncEpLpVisibility() {
+            const hqPrice = clampLp(document.getElementById('precoHqLp').value, LP_MAX_HQ_COST);
+            const epGroup = document.getElementById('epLpGroup');
+            const epInput = document.getElementById('precoEpLp');
+            if (!epGroup || !epInput) return;
+            const hide = hqPrice > 0;
+            epGroup.style.display = hide ? 'none' : 'flex';
+            if (hide) {
+                epInput.value = '0';
+                dadosCapitulos[capituloAtivo].precoLp = 0;
+            }
         }
 
         async function deriveLsKey() {
@@ -699,6 +712,7 @@
             document.getElementById('precoEpLp').value = clampLp(dadosCapitulos[i].precoLp, LP_MAX_EP_COST);
             document.getElementById('labelTituloCap').textContent = 'Título do Episódio ' + (i + 1);
             document.getElementById('labelPaginas').textContent = 'Páginas do Episódio ' + (i + 1);
+            syncEpLpVisibility();
             renderPagesPreview();
         }
         function renderPagesPreview() {
@@ -806,6 +820,7 @@
         document.getElementById('qtdCapitulos').addEventListener('input', gerarAbasCapitulos);
         document.getElementById('titulo').addEventListener('input', atualizarContadores);
         document.getElementById('sinopse').addEventListener('input', atualizarContadores);
+        document.getElementById('precoHqLp').addEventListener('input', syncEpLpVisibility);
         document.getElementById('tituloCapAtivo').addEventListener('input', salvarCapituloAtual);
         document.getElementById('precoEpLp').addEventListener('input', salvarCapituloAtual);
 
@@ -861,7 +876,7 @@
                     capitulos.push({
                         numero: i + 1,
                         titulo: ep.titulo || `Episódio ${i + 1}`,
-                        precoLp: clampLp(ep.precoLp, LP_MAX_EP_COST),
+                        precoLp: precoHqLp > 0 ? 0 : clampLp(ep.precoLp, LP_MAX_EP_COST),
                         imagens,
                         conteudo: ''
                     });
