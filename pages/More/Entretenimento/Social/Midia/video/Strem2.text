@@ -690,6 +690,7 @@ function loadSessionAvatar(){const el=document.getElementById('userAvatarHeader'
 let currentDetailTitle='',currentDetailImg='',currentItemFullData=null,activePlaybackAudioMode='dublado',activeSeason=1,activeEpisodeKey=null;
 let isShowingTrailer=true,currentTrailerUrl='';
 let savedTitles=[],historyTitles=[],legalAcceptanceRecord=null;
+window.__lpMetaSyncPending=false;
 let progressMap={};
 let currentSeasonsData={};
 let currentProvider='anime',currentMediaType='series',catalogMode='series',searchQuery='';
@@ -882,8 +883,20 @@ function startMonthlyQuotaMeter(){
 }
 // --- FIM DO CONTROLE DE COTA MENSAL ---
 
+function normalizePubkey(pk){
+    return String(pk || '').trim().toLowerCase();
+}
+
 function isLegalTermsAccepted(){
-    return !!(legalAcceptanceRecord && legalAcceptanceRecord.accepted === true && legalAcceptanceRecord.version === LEGAL_TERMS_VERSION);
+    if(!legalAcceptanceRecord || legalAcceptanceRecord.accepted !== true || legalAcceptanceRecord.version !== LEGAL_TERMS_VERSION){
+        return false;
+    }
+    if(isUserLoggedIn()){
+        const acceptedBy = normalizePubkey(legalAcceptanceRecord.pubkey);
+        const currentBy = normalizePubkey(currentUserData.pubkey);
+        return !!(acceptedBy && currentBy && acceptedBy === currentBy);
+    }
+    return false;
 }
 
 function updateLegalTermsUI(){
@@ -915,7 +928,7 @@ function updateLegalTermsUI(){
             statusBadge.textContent='Pendente';
         }
     }
-    if(!accepted&&popup){
+    if(!accepted&&popup&&!window.__lpMetaSyncPending){
         popup.classList.remove('hidden');
         document.body.style.overflow='hidden';
     }
@@ -964,7 +977,7 @@ async function acceptLegalTermsAndUnlock(){
         accepted:true,
         version:LEGAL_TERMS_VERSION,
         acceptedAt:Date.now(),
-        pubkey:currentUserData.pubkey||null,
+        pubkey:currentUserData.pubkey?normalizePubkey(currentUserData.pubkey):null,
         exemptEntity:'LoreSpace and Creator'
     };
     legalAcceptanceRecord=record;
@@ -2491,7 +2504,11 @@ function applyUserMeta(meta){
     if(Array.isArray(meta.history))historyTitles=meta.history;
     if(Array.isArray(meta.progress)){progressMap={};meta.progress.forEach(p=>{if(!p||!p.name)return;progressMap[progressKeyFromItem(p,p.name)]=p})}
     if(meta.legalTerms&&meta.legalTerms.accepted===true&&meta.legalTerms.version===LEGAL_TERMS_VERSION){
-        legalAcceptanceRecord=meta.legalTerms;
+        const recordPubkey=normalizePubkey(meta.legalTerms.pubkey);
+        const sessionPubkey=normalizePubkey(currentUserData.pubkey);
+        if(!sessionPubkey||(recordPubkey&&recordPubkey===sessionPubkey)){
+            legalAcceptanceRecord={...meta.legalTerms,pubkey:recordPubkey||sessionPubkey||null};
+        }
     }
     renderSavedModalList();renderHistoryModalList();if(catalogMode==='continue')renderCatalog();
     updateLegalTermsUI();
@@ -2518,6 +2535,7 @@ loadSessionFromNostr();
 loadSessionAvatar();
 ensureFirstSeenRecord();
 startMonthlyQuotaMeter();
+window.__lpMetaSyncPending=isUserLoggedIn();
 updateLegalTermsUI();
 renderSkeletonGrid();
 rebuildBannerFromCatalog();
@@ -2581,7 +2599,15 @@ async function loadUserMetaFromNetwork(){
 
 window.syncUserMetaToNetwork=syncUserMetaToNetwork;
 bootPartnerSlots();
-(async()=>{const meta=await loadUserMetaFromNetwork();if(meta&&window.applyUserMeta)window.applyUserMeta(meta)})();
+(async()=>{
+  try{
+    const meta=await loadUserMetaFromNetwork();
+    if(meta&&window.applyUserMeta)window.applyUserMeta(meta);
+  }finally{
+    window.__lpMetaSyncPending=false;
+    if(typeof updateLegalTermsUI==='function')updateLegalTermsUI();
+  }
+})();
 </script>
 
 <script>
