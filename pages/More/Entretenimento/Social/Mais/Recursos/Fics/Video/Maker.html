@@ -409,6 +409,11 @@
                     <div class="char-count"><span id="sinopseCount">0</span>/500</div>
                 </div>
                 <div class="form-group">
+                    <label for="precoSerieLp">Preço da série completa em LP (opcional, máx. 500)</label>
+                    <input type="number" id="precoSerieLp" min="0" max="500" value="0" placeholder="0 = gratuito">
+                    <span class="hint">Se definido maior que 0, espectadores pagam esse valor em LorePoints para desbloquear a série inteira.</span>
+                </div>
+                <div class="form-group">
                     <label>Gênero</label>
                     <div class="genre-chips" id="genreChips">
                         <button type="button" class="genre-chip" data-g="Ação">Ação</button>
@@ -448,6 +453,11 @@
                         <label id="labelTituloEp" for="tituloEpAtivo">Título do Episódio 1</label>
                         <input type="text" id="tituloEpAtivo" placeholder="Ex: O Despertar">
                     </div>
+                    <div class="form-group" id="epLpGroup">
+                        <label for="precoEpLp">Preço do episódio em LP (opcional, máx. 120)</label>
+                        <input type="number" id="precoEpLp" min="0" max="120" value="0" placeholder="0 = gratuito">
+                        <span class="hint">Custo individual para desbloquear este episódio caso a série inteira não seja cobrada.</span>
+                    </div>
                     <div class="form-group">
                         <label id="labelVideo" for="videoUrlAtivo">URL do vídeo</label>
                         <input type="url" id="videoUrlAtivo" placeholder="https://... (MP4, YouTube, Vimeo...)">
@@ -472,6 +482,8 @@
         const LS_SALT = 'LS-369-7423-v1';
         const LS_MARKER = 'ls369';
         const LS_TAG = ['t', 'v7k4m3'];
+        const LP_MAX_SERIE_COST = 500;
+        const LP_MAX_EP_COST = 120;
         const UPLOAD_URL = 'https://nostr.build/api/v2/upload/files';
         const BLOSSOM_SERVERS = [
             'https://blossom.primal.net',
@@ -486,6 +498,26 @@
             'wss://nostr.wine',
             'wss://relay.snort.social'
         ];
+
+        function clampLp(val, max) {
+            const n = parseInt(val, 10);
+            if (!Number.isFinite(n) || n <= 0) return 0;
+            return Math.min(max, n);
+        }
+
+        function syncEpLpVisibility() {
+            const seriePrice = clampLp(document.getElementById('precoSerieLp').value, LP_MAX_SERIE_COST);
+            const epGroup = document.getElementById('epLpGroup');
+            const epInput = document.getElementById('precoEpLp');
+            if (!epGroup || !epInput) return;
+            const hide = seriePrice > 0;
+            epGroup.style.display = hide ? 'none' : 'flex';
+            if (hide) {
+                epInput.value = '0';
+                const ep = dadosTemps[tempAtiva]?.episodios?.[epAtivo];
+                if (ep) ep.precoLp = 0;
+            }
+        }
 
         async function deriveLsKey() {
             const enc = new TextEncoder();
@@ -606,8 +638,8 @@
         }
 
         // Estado: temporadas[].episodios[]
-        // cada ep: { titulo, videoUrl, file }
-        let dadosTemps = [{ titulo: '', episodios: [{ titulo: '', videoUrl: '', file: null }] }];
+        // cada ep: { titulo, precoLp, videoUrl, file }
+        let dadosTemps = [{ titulo: '', episodios: [{ titulo: '', precoLp: 0, videoUrl: '', file: null }] }];
         let tempAtiva = 0, epAtivo = 0;
         let generosSelecionados = [];
 
@@ -618,6 +650,7 @@
             const ep = t.episodios[epAtivo];
             if (!ep) return;
             ep.titulo = document.getElementById('tituloEpAtivo').value;
+            ep.precoLp = clampLp(document.getElementById('precoEpLp').value, LP_MAX_EP_COST);
             ep.videoUrl = document.getElementById('videoUrlAtivo').value.trim();
         }
         function renderTempTabs() {
@@ -654,8 +687,10 @@
             document.getElementById('labelTituloEp').textContent = 'Título do Episódio ' + (epAtivo + 1);
             document.getElementById('labelVideo').textContent = 'URL do vídeo (Ep. ' + (epAtivo + 1) + ')';
             document.getElementById('tituloEpAtivo').value = ep?.titulo || '';
+            document.getElementById('precoEpLp').value = clampLp(ep?.precoLp, LP_MAX_EP_COST);
             document.getElementById('videoUrlAtivo').value = ep?.videoUrl || '';
             document.getElementById('videoArquivo').value = '';
+            syncEpLpVisibility();
         }
         function mudarTemp(i) {
             salvarAtual();
@@ -674,7 +709,7 @@
         function gerarTemps() {
             const qtd = Math.max(1, Math.min(20, parseInt(document.getElementById('qtdTemps').value) || 1));
             while (dadosTemps.length < qtd) {
-                dadosTemps.push({ titulo: '', episodios: [{ titulo: '', videoUrl: '', file: null }] });
+                dadosTemps.push({ titulo: '', episodios: [{ titulo: '', precoLp: 0, videoUrl: '', file: null }] });
             }
             if (dadosTemps.length > qtd) dadosTemps = dadosTemps.slice(0, qtd);
             if (tempAtiva >= qtd) tempAtiva = qtd - 1;
@@ -688,7 +723,7 @@
             const qtd = Math.max(1, Math.min(50, parseInt(document.getElementById('qtdEps').value) || 1));
             const t = dadosTemps[tempAtiva];
             while (t.episodios.length < qtd) {
-                t.episodios.push({ titulo: '', videoUrl: '', file: null });
+                t.episodios.push({ titulo: '', precoLp: 0, videoUrl: '', file: null });
             }
             if (t.episodios.length > qtd) t.episodios = t.episodios.slice(0, qtd);
             if (epAtivo >= qtd) epAtivo = qtd - 1;
@@ -747,6 +782,7 @@
         });
         document.getElementById('qtdTemps').addEventListener('input', gerarTemps);
         document.getElementById('qtdEps').addEventListener('input', gerarEps);
+        document.getElementById('precoSerieLp').addEventListener('input', syncEpLpVisibility);
         document.getElementById('titulo').addEventListener('input', () => {
             document.getElementById('tituloCount').textContent = (document.getElementById('titulo').value || '').length;
         });
@@ -754,6 +790,7 @@
             document.getElementById('sinopseCount').textContent = (document.getElementById('sinopse').value || '').length;
         });
         document.getElementById('tituloTempAtivo').addEventListener('input', salvarAtual);
+        document.getElementById('precoEpLp').addEventListener('input', salvarAtual);
         document.getElementById('tituloEpAtivo').addEventListener('input', salvarAtual);
         document.getElementById('videoUrlAtivo').addEventListener('input', salvarAtual);
 
@@ -787,6 +824,8 @@
                 const titulo = document.getElementById('titulo').value.trim();
                 if (!titulo) throw new Error('Informe o título da série');
 
+                const precoSerieLp = clampLp(document.getElementById('precoSerieLp').value, LP_MAX_SERIE_COST);
+
                 let capaUrl = '';
                 const capaFile = capaInput.files?.[0];
                 if (capaFile) {
@@ -808,6 +847,7 @@
                         episodios.push({
                             numero: ei + 1,
                             titulo: ep.titulo || `Episódio ${ei + 1}`,
+                            precoLp: precoSerieLp > 0 ? 0 : clampLp(ep.precoLp, LP_MAX_EP_COST),
                             videoUrl
                         });
                     }
@@ -821,6 +861,8 @@
                 const serie = {
                     titulo,
                     autor: currentUserData.nickname || 'Anônimo',
+                    autorPubkey: currentUserData.pubkey,
+                    precoSerieLp,
                     capa: capaUrl,
                     sinopse: document.getElementById('sinopse').value.trim(),
                     generos: generosSelecionados.slice(),
@@ -831,10 +873,12 @@
 
                 btn.innerHTML = '<i class="fa-solid fa-lock" style="margin-right:8px;"></i>Criptografando...';
                 const encrypted = await encryptFanfic(serie);
+                const tags = [LS_TAG, ['client', 'ls369']];
+                if (precoSerieLp > 0) tags.push(['lp_price', String(precoSerieLp)]);
                 const eventTemplate = {
                     kind: 1,
                     created_at: Math.floor(Date.now() / 1000),
-                    tags: [LS_TAG, ['client', 'ls369']],
+                    tags,
                     content: encrypted
                 };
                 const signed = NostrTools.finalizeEvent(eventTemplate, currentUserData.privateKey);
