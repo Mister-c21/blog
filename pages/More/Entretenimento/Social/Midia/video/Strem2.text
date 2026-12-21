@@ -235,6 +235,7 @@
                     <button type="button" role="tab" aria-selected="false" class="provider-card" onclick="selectProvider(this,'dorama')">Dorama</button>
                     <button type="button" role="tab" aria-selected="false" class="provider-card" onclick="selectProvider(this,'filme')">Filme</button>
                     <button type="button" role="tab" aria-selected="false" class="provider-card" onclick="selectProvider(this,'serie')">Série</button>
+                    <button type="button" role="tab" aria-selected="false" class="provider-card" onclick="selectProvider(this,'documentario')">Documentário</button>
                 </div>
             </div>
             <div>
@@ -1017,7 +1018,8 @@ const providerData={
     anime:{name:'Anime',mediaKind:'tv',url:'https://www.themoviedb.org/tv',searchUrl:q=>`https://www.themoviedb.org/search/tv?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false},
     dorama:{name:'Dorama',mediaKind:'tv',url:'https://www.themoviedb.org/tv',searchUrl:q=>`https://www.themoviedb.org/search/tv?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false},
     filme:{name:'Filme',mediaKind:'movie',url:'https://www.themoviedb.org/movie',searchUrl:q=>`https://www.themoviedb.org/search/movie?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false},
-    serie:{name:'Série',mediaKind:'tv',url:'https://www.themoviedb.org/tv',searchUrl:q=>`https://www.themoviedb.org/search/tv?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false}
+    serie:{name:'Série',mediaKind:'tv',url:'https://www.themoviedb.org/tv',searchUrl:q=>`https://www.themoviedb.org/search/tv?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false},
+    documentario:{name:'Documentário',mediaKind:'movie',url:'https://www.themoviedb.org/movie',searchUrl:q=>`https://www.themoviedb.org/search/movie?query=${encodeURIComponent(q)}`,series:[],movies:[],loaded:false}
 };
 function isAvailableProvider(key){return !!(key&&providerData[key])}
 
@@ -1138,6 +1140,7 @@ function matchesProviderRaw(raw,providerKey,forcedType){
     const origLang=String(raw.original_language||'').toLowerCase();
 
     if(providerKey==='filme')return mediaType==='movies';
+    if(providerKey==='documentario')return genres.includes(99);
     if(providerKey==='anime')return genres.includes(16)||origLang==='ja';
     if(providerKey==='dorama')return countries.includes('KR')||origLang==='ko';
     if(providerKey==='serie')return mediaType==='series'&&!genres.includes(16)&&!countries.includes('KR')&&origLang!=='ko';
@@ -1171,6 +1174,27 @@ async function fetchTmdbProviderCatalog(providerKey){
                 const entry=mapTmdbItemToEntry(r,'movies',providerKey);
                 storeFullEntry(entry);
                 prov.movies.push(lightCatalogEntry(entry));
+            });
+        }else if(providerKey==='documentario'){
+            const [d1,d2,tDoc]=await Promise.all([
+                tmdbFetch('/discover/movie',{include_adult:'false',with_genres:'99',sort_by:'popularity.desc',page:1},'catalog'),
+                tmdbFetch('/discover/movie',{include_adult:'false',with_genres:'99',sort_by:'popularity.desc',page:2},'catalog'),
+                tmdbFetch('/discover/tv',{include_adult:'false',with_genres:'99',sort_by:'popularity.desc',page:1},'catalog')
+            ]);
+            const seen=new Set();
+            prov.movies=[];
+            prov.series=[];
+            [...(d1.results||[]),...(d2.results||[])].filter(r=>isTmdbItemReleased(r,'movies')).forEach(r=>{
+                if(!r||seen.has(`m-${r.id}`))return;seen.add(`m-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'movies',providerKey);
+                storeFullEntry(entry);
+                prov.movies.push(lightCatalogEntry(entry));
+            });
+            (tDoc.results||[]).filter(r=>isTmdbItemReleased(r,'series')).forEach(r=>{
+                if(!r||seen.has(`t-${r.id}`))return;seen.add(`t-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'series',providerKey);
+                storeFullEntry(entry);
+                prov.series.push(lightCatalogEntry(entry));
             });
         }else if(providerKey==='anime'){
             const [a1,a2,mAnim]=await Promise.all([
@@ -1400,9 +1424,6 @@ function parseTmdbIdFromDTag(dTag){
     return m?Number(m[1]):null;
 }
 
-// Especificacao EmbedMovies.org:
-// Filme: https://myembed.biz/filme/{id}
-// Serie: https://myembed.biz/serie/{id}/{season}/{episode}
 function buildEmbedPlayerUrl(tmdbId,isMovie,season,episode){
     const base=String(EMBED_BASE||'https://myembed.biz').replace(/\/+$/,'');
     if(isMovie){
