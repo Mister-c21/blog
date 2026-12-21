@@ -22,9 +22,47 @@
         .series-meta { flex:1; min-width:0; }
         .series-title { font-size:1.1rem; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .series-author { font-size:.85rem; color:var(--text-muted); }
+        .lp-balance-pill {
+            padding:6px 12px;
+            border-radius:999px;
+            background:var(--light-violet);
+            color:var(--primary-violet);
+            font-size:.8rem;
+            font-weight:700;
+            white-space:nowrap;
+            flex-shrink:0;
+        }
         .player-box { background:#000; border-radius:12px; overflow:hidden; aspect-ratio:16/9; position:relative; }
         .player-box video, .player-box iframe { width:100%; height:100%; border:0; display:block; }
         .player-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#888; padding:20px; text-align:center; }
+        .paywall-box {
+            position:absolute;
+            inset:0;
+            background:rgba(16,12,24,.94);
+            color:#fff;
+            display:flex;
+            flex-direction:column;
+            align-items:center;
+            justify-content:center;
+            gap:10px;
+            padding:24px;
+            text-align:center;
+        }
+        .paywall-box h2 { font-size:1.2rem; font-weight:700; }
+        .paywall-box p { font-size:.9rem; color:#d8cce8; max-width:440px; }
+        .paywall-btn {
+            margin-top:6px;
+            padding:10px 20px;
+            border:none;
+            border-radius:999px;
+            background:var(--primary-violet);
+            color:#fff;
+            font-weight:700;
+            font-size:.9rem;
+            cursor:pointer;
+            font-family:inherit;
+        }
+        .paywall-btn:hover { background:var(--primary-violet-hover); }
         .ep-header { margin:20px 0 12px; }
         .ep-label { font-size:.8rem; color:var(--primary-violet); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
         .ep-title { font-size:1.35rem; font-weight:700; margin-top:4px; }
@@ -42,6 +80,15 @@
         .ep-item.active { background:var(--light-violet); border-left:3px solid var(--primary-violet); }
         .ep-num { font-size:.8rem; font-weight:700; color:var(--primary-violet); min-width:48px; }
         .ep-name { flex:1; font-size:.95rem; font-weight:500; }
+        .ep-lp-tag {
+            font-size:.75rem;
+            font-weight:700;
+            padding:2px 8px;
+            border-radius:999px;
+            background:var(--light-violet);
+            color:var(--primary-violet);
+            white-space:nowrap;
+        }
         .sinopse-box { margin-top:20px; padding:16px; background:var(--card-bg); border:1px solid var(--border-color); border-radius:12px; }
         .sinopse-box h3 { font-size:.9rem; color:var(--text-muted); margin-bottom:8px; }
         .fab-container { position:fixed; bottom:24px; right:24px; z-index:1000; }
@@ -71,6 +118,7 @@
                 <div class="series-title" id="seriesTitle">Carregando...</div>
                 <div class="series-author" id="seriesAuthor">—</div>
             </div>
+            <div class="lp-balance-pill" id="lpBalancePill">0 LP</div>
         </div>
         <div class="player-box" id="playerBox">
             <div class="player-empty" id="playerEmpty">Carregando episódio...</div>
@@ -127,12 +175,111 @@
 
     <script type="module">
         import * as NostrTools from 'https://esm.sh/nostr-tools@2.10.4';
+        import { hexToBytes } from 'https://esm.sh/@noble/hashes@1.4.0/utils';
 
         const LS_SALT = 'LS-369-7423-v1';
         const LS_MARKER = 'ls369';
         const LS_TAG_VALUE = 'v7k4m3';
+        const LP_MAX_SERIE_COST = 500;
+        const LP_MAX_EP_COST = 120;
+        const LP_BALANCE_KEY = 'lorepoints_balance_v1';
+        const LP_UNLOCKS_KEY = 'lorepoints_unlocks_v1';
+        const LP_LEDGER_TAG = 'ls_lp_tx_v1';
         const RELAYS = ['wss://relay.damus.io','wss://nos.lol','wss://relay.nostr.band','wss://relay.primal.net'];
         const pool = new NostrTools.SimplePool();
+
+        let currentUserData = { pubkey:'', privateKey:null, nickname:'' };
+
+        function clampLp(val, max) {
+            const n = parseInt(val, 10);
+            if (!Number.isFinite(n) || n <= 0) return 0;
+            return Math.min(max, n);
+        }
+
+        function loadSessionFromNostr() {
+            try {
+                const s = JSON.parse(localStorage.getItem('nostr_session') || '{}');
+                if (!s.privateKeyHex || !s.pubkey) return;
+                currentUserData.privateKey = hexToBytes(s.privateKeyHex);
+                currentUserData.pubkey = s.pubkey;
+                currentUserData.nickname = (s.nickname || '').replace(/^@/, '');
+            } catch (_) {}
+        }
+
+        function getLpBalance() {
+            try {
+                const raw = localStorage.getItem(LP_BALANCE_KEY);
+                const n = parseInt(raw, 10);
+                return Number.isFinite(n) && n >= 0 ? n : 0;
+            } catch (_) { return 0; }
+        }
+
+        function setLpBalance(val) {
+            const next = Math.max(0, parseInt(val, 10) || 0);
+            try { localStorage.setItem(LP_BALANCE_KEY, String(next)); } catch (_) {}
+            updateLpBalanceUI();
+            return next;
+        }
+
+        function updateLpBalanceUI() {
+            const el = document.getElementById('lpBalancePill');
+            if (el) el.textContent = `${getLpBalance()} LP`;
+        }
+
+        function getUnlocksMap() {
+            try {
+                const raw = JSON.parse(localStorage.getItem(LP_UNLOCKS_KEY) || '{}');
+                return raw && typeof raw === 'object' ? raw : {};
+            } catch (_) { return {}; }
+        }
+
+        function saveUnlock(key) {
+            const map = getUnlocksMap();
+            map[key] = Date.now();
+            try { localStorage.setItem(LP_UNLOCKS_KEY, JSON.stringify(map)); } catch (_) {}
+        }
+
+        function isUnlocked(seriesId, tempIdx, epIdx, precoSerieLp, precoEpLp) {
+            if (!currentSeries) return true;
+            if (currentUserData.pubkey && currentSeries.pubkey && currentUserData.pubkey === currentSeries.pubkey) {
+                return true;
+            }
+            const map = getUnlocksMap();
+            if (precoSerieLp > 0) {
+                return Boolean(map[`series:${seriesId}`]);
+            }
+            if (precoEpLp > 0) {
+                return Boolean(map[`series:${seriesId}`] || map[`ep:${seriesId}:${tempIdx}:${epIdx}`]);
+            }
+            return true;
+        }
+
+        async function publishLpLedgerTx({ toPubkey, amount, scope, refId }) {
+            if (!currentUserData.privateKey || !currentUserData.pubkey) return;
+            const payload = {
+                type: 'lp_unlock',
+                media: 'video',
+                scope,
+                refId,
+                amount,
+                from: currentUserData.pubkey,
+                to: toPubkey || '',
+                ts: Math.floor(Date.now() / 1000)
+            };
+            const tags = [
+                ['t', LP_LEDGER_TAG],
+                ['lp_amount', String(amount)],
+                ['lp_scope', scope]
+            ];
+            if (toPubkey) tags.push(['p', toPubkey]);
+            const signed = NostrTools.finalizeEvent({
+                kind: 1,
+                created_at: Math.floor(Date.now() / 1000),
+                tags,
+                content: JSON.stringify(payload)
+            }, currentUserData.privateKey);
+            await Promise.allSettled(pool.publish(RELAYS, signed));
+        }
 
         async function deriveLsKey() {
             const enc = new TextEncoder();
@@ -158,7 +305,7 @@
         }
 
         let currentSeries = null;
-        let flatEps = []; // { tempIdx, epIdx, tempTitulo, titulo, videoUrl }
+        let flatEps = []; // { tempIdx, epIdx, tempTitulo, titulo, precoLp, videoUrl }
         let currentFlatIdx = 0;
         let authorProfile = { name:'', picture:'', about:'' };
 
@@ -184,6 +331,7 @@
                         tempIdx:ti, epIdx:ei,
                         tempTitulo: t.titulo||`Temporada ${ti+1}`,
                         titulo: ep.titulo||`Episódio ${ei+1}`,
+                        precoLp: clampLp(ep.precoLp, LP_MAX_EP_COST),
                         videoUrl: ep.videoUrl||''
                     });
                 });
@@ -199,11 +347,17 @@
                 if (!ev) return null;
                 const data = await decryptFanfic(ev.content);
                 if (!data || data.tipo !== 'video') return null;
+                const tagLp = (ev.tags || []).find(t => t[0] === 'lp_price');
+                const precoSerieLp = clampLp(
+                    data.precoSerieLp ?? data.precoLp ?? data.precoVideoLp ?? (tagLp ? tagLp[1] : 0),
+                    LP_MAX_SERIE_COST
+                );
                 return {
                     id:ev.id, titulo:data.titulo||'Sem título', autor:data.autor||'Anônimo',
                     capa:data.capa||'', sinopse:data.sinopse||'', generos:data.generos||[],
+                    precoSerieLp,
                     temporadas:Array.isArray(data.temporadas)?data.temporadas:[],
-                    pubkey:ev.pubkey
+                    pubkey:data.autorPubkey || ev.pubkey
                 };
             } catch(e) { console.error(e); return null; }
         }
@@ -231,9 +385,58 @@
             } else el.textContent = name.charAt(0).toUpperCase()||'?';
         }
 
-        function renderPlayer(url) {
+        function renderPaywall(mode, cost, ep) {
+            const box = document.getElementById('playerBox');
+            const isSeries = mode === 'series';
+            const title = isSeries ? 'Série bloqueada em LorePoints' : 'Episódio bloqueado em LorePoints';
+            const desc = isSeries
+                ? `Desbloqueie a série completa "${escapeHtml(currentSeries.titulo)}" por ${cost} LP.`
+                : `Desbloqueie "${escapeHtml(ep.titulo)}" por ${cost} LP.`;
+            box.innerHTML = `
+                <div class="paywall-box">
+                    <i class="fa-solid fa-lock" style="font-size:1.8rem;color:#c084fc;"></i>
+                    <h2>${title}</h2>
+                    <p>${desc}</p>
+                    <button type="button" class="paywall-btn" id="btnUnlockLp">Desbloquear por ${cost} LP</button>
+                </div>`;
+            document.getElementById('btnUnlockLp')?.addEventListener('click', async () => {
+                const bal = getLpBalance();
+                if (bal < cost) {
+                    alert(`Saldo insuficiente (${bal} LP). Você precisa de ${cost} LP.`);
+                    return;
+                }
+                setLpBalance(bal - cost);
+                if (isSeries) {
+                    saveUnlock(`series:${currentSeries.id}`);
+                    await publishLpLedgerTx({
+                        toPubkey: currentSeries.pubkey,
+                        amount: cost,
+                        scope: 'series',
+                        refId: currentSeries.id
+                    });
+                } else {
+                    saveUnlock(`ep:${currentSeries.id}:${ep.tempIdx}:${ep.epIdx}`);
+                    await publishLpLedgerTx({
+                        toPubkey: currentSeries.pubkey,
+                        amount: cost,
+                        scope: 'episode',
+                        refId: `${currentSeries.id}:${ep.tempIdx}:${ep.epIdx}`
+                    });
+                }
+                goTo(currentFlatIdx);
+            });
+        }
+
+        function renderPlayer(ep) {
             const box = document.getElementById('playerBox');
             box.innerHTML = '';
+            const seriePrice = clampLp(currentSeries?.precoSerieLp, LP_MAX_SERIE_COST);
+            const epPrice = seriePrice > 0 ? 0 : clampLp(ep?.precoLp, LP_MAX_EP_COST);
+            if (!isUnlocked(currentSeries.id, ep.tempIdx, ep.epIdx, seriePrice, epPrice)) {
+                renderPaywall(seriePrice > 0 ? 'series' : 'episode', seriePrice > 0 ? seriePrice : epPrice, ep);
+                return;
+            }
+            const url = ep?.videoUrl || '';
             if (!url) {
                 box.innerHTML = '<div class="player-empty">Este episódio ainda não tem vídeo.</div>';
                 return;
@@ -268,13 +471,20 @@
             const currentTemp = flatEps[currentFlatIdx]?.tempIdx ?? 0;
             sel.innerHTML = temps.map((t,i)=>`<option value="${i}" ${i===currentTemp?'selected':''}>${escapeHtml(t.titulo||('Temporada '+(i+1)))}</option>`).join('');
 
+            const seriePrice = clampLp(currentSeries?.precoSerieLp, LP_MAX_SERIE_COST);
             const body = document.getElementById('epListBody');
             const epsOfTemp = flatEps.filter(e=>e.tempIdx===currentTemp);
             body.innerHTML = epsOfTemp.map(ep=>{
                 const idx = flatEps.indexOf(ep);
+                const epPrice = seriePrice > 0 ? 0 : clampLp(ep.precoLp, LP_MAX_EP_COST);
+                const unlocked = isUnlocked(currentSeries.id, ep.tempIdx, ep.epIdx, seriePrice, epPrice);
+                let badge = '';
+                if (seriePrice > 0 && !unlocked) badge = `<span class="ep-lp-tag"><i class="fa-solid fa-lock"></i> Série ${seriePrice} LP</span>`;
+                else if (epPrice > 0 && !unlocked) badge = `<span class="ep-lp-tag"><i class="fa-solid fa-lock"></i> ${epPrice} LP</span>`;
                 return `<div class="ep-item ${idx===currentFlatIdx?'active':''}" data-idx="${idx}">
                     <span class="ep-num">Ep. ${ep.epIdx+1}</span>
                     <span class="ep-name">${escapeHtml(ep.titulo)}</span>
+                    ${badge}
                 </div>`;
             }).join('') || '<div class="ep-item"><span class="ep-name" style="color:var(--text-muted)">Nenhum episódio</span></div>';
             body.querySelectorAll('.ep-item[data-idx]').forEach(el=>{
@@ -290,7 +500,7 @@
             document.getElementById('epTitle').textContent = ep.titulo;
             document.getElementById('btnPrev').disabled = currentFlatIdx===0;
             document.getElementById('btnNext').disabled = currentFlatIdx>=flatEps.length-1;
-            renderPlayer(ep.videoUrl);
+            renderPlayer(ep);
             renderEpisodeList();
             document.title = `${ep.titulo} - ${currentSeries.titulo} | LoreSpace`;
         }
@@ -323,6 +533,9 @@
             }
         });
 
+        loadSessionFromNostr();
+        updateLpBalanceUI();
+
         (async()=>{
             const id = getIdFromUrl();
             if (!id) {
@@ -343,7 +556,7 @@
                 document.getElementById('sinopseText').textContent = currentSeries.sinopse;
             }
             flatEps = buildFlatEps(currentSeries);
-            if (!flatEps.length) flatEps = [{ tempIdx:0, epIdx:0, tempTitulo:'Temporada 1', titulo:'Episódio 1', videoUrl:'' }];
+            if (!flatEps.length) flatEps = [{ tempIdx:0, epIdx:0, tempTitulo:'Temporada 1', titulo:'Episódio 1', precoLp:0, videoUrl:'' }];
             fetchAuthorProfile(currentSeries.pubkey);
             updateCreatorUI();
             goTo(0);
