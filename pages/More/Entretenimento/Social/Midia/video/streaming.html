@@ -239,6 +239,18 @@
                 </div>
             </div>
             <div>
+                <div class="flex items-center justify-between gap-2 mb-2">
+                    <h2 class="text-sm font-bold text-gray-900 uppercase">Nacionais mais destacados</h2>
+                    <button type="button" id="clearNationalFilterBtn" onclick="clearNationalFilter()" class="hidden text-[11px] font-bold text-secondary hover:underline cursor-pointer">Limpar filtro BR</button>
+                </div>
+                <div class="tiktok-tabbar no-scrollbar" id="nationalTopTabBar" role="tablist" aria-label="Nacionais mais destacados">
+                    <button type="button" role="tab" aria-selected="false" class="provider-card" data-national-tab="all" onclick="selectNationalHighlight(this,'all')">Todos</button>
+                    <button type="button" role="tab" aria-selected="false" class="provider-card" data-national-tab="movie" onclick="selectNationalHighlight(this,'movie')">Filmes BR</button>
+                    <button type="button" role="tab" aria-selected="false" class="provider-card" data-national-tab="tv" onclick="selectNationalHighlight(this,'tv')">Séries BR</button>
+                    <button type="button" role="tab" aria-selected="false" class="provider-card" data-national-tab="doc" onclick="selectNationalHighlight(this,'doc')">Docs BR</button>
+                </div>
+            </div>
+            <div>
                 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div class="flex items-center gap-3">
                         <h2 class="text-sm font-bold text-gray-900 uppercase" id="catalogTitle">Conteúdos · Anime</h2>
@@ -695,6 +707,8 @@ window.__lpMetaSyncPending=false;
 let progressMap={};
 let currentSeasonsData={};
 let currentProvider='anime',currentMediaType='series',catalogMode='series',searchQuery='';
+let activeNationalTab=null;
+const nationalHighlightsData={movies:[],tv:[],docs:[],loaded:false};
 let catalogLoading=true;
 let slides=[...SRC_FALLBACK_SLIDES],currentSlide=0,slideInterval=null;
 window.__lpMediaIndex=window.__lpMediaIndex||Object.create(null);
@@ -1094,6 +1108,14 @@ function isTmdbItemReleased(raw,forcedType){
     return dateStr<=getTodayIsoDate();
 }
 
+function isNationalBrazilianItem(raw){
+    if(!raw)return false;
+    const countries=Array.isArray(raw.origin_country)?raw.origin_country.map(s=>String(s).toUpperCase()):[];
+    const prodCountries=Array.isArray(raw.production_countries)?raw.production_countries.map(c=>String(c.iso_3166_1||c).toUpperCase()):[];
+    const origLang=String(raw.original_language||'').toLowerCase();
+    return countries.includes('BR')||prodCountries.includes('BR')||(origLang==='pt'&&countries.length===0);
+}
+
 function mapTmdbItemToEntry(raw,forcedType,forcedProviderKey){
     const mediaType=forcedType||(raw.media_type==='movie'?'movies':'series');
     const isMovie=mediaType==='movies';
@@ -1150,6 +1172,126 @@ function matchesProviderRaw(raw,providerKey,forcedType){
 function belongsToCurrentProvider(item,providerKey=currentProvider){
     if(!item||!providerKey)return false;
     return item.provider===providerKey;
+}
+
+async function fetchNationalBrazilianHighlights(){
+    if(nationalHighlightsData.loaded)return;
+    try{
+        const [m1,m2,t1,d1,dt1]=await Promise.all([
+            tmdbFetch('/discover/movie',{include_adult:'false',with_origin_country:'BR',with_original_language:'pt',sort_by:'popularity.desc',page:1},'catalog'),
+            tmdbFetch('/discover/movie',{include_adult:'false',with_origin_country:'BR',with_original_language:'pt',sort_by:'popularity.desc',page:2},'catalog'),
+            tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'BR',with_original_language:'pt',sort_by:'popularity.desc',page:1},'catalog'),
+            tmdbFetch('/discover/movie',{include_adult:'false',with_origin_country:'BR',with_genres:'99',sort_by:'popularity.desc',page:1},'catalog'),
+            tmdbFetch('/discover/tv',{include_adult:'false',with_origin_country:'BR',with_genres:'99',sort_by:'popularity.desc',page:1},'catalog')
+        ]);
+
+        const seenMovies=new Set();
+        const movies=[];
+        [...(m1.results||[]),...(m2.results||[])]
+            .filter(r=>isTmdbItemReleased(r,'movies')&&isNationalBrazilianItem(r))
+            .forEach(r=>{
+                if(!r||seenMovies.has(r.id))return;seenMovies.add(r.id);
+                const entry=mapTmdbItemToEntry(r,'movies','filme');
+                entry.status=`BR · ${entry.status}`;
+                entry.badge='Brasil';
+                entry.isNationalBR=true;
+                storeFullEntry(entry);
+                movies.push(lightCatalogEntry(entry));
+            });
+
+        const seenTv=new Set();
+        const tv=[];
+        (t1.results||[])
+            .filter(r=>isTmdbItemReleased(r,'series')&&isNationalBrazilianItem(r))
+            .forEach(r=>{
+                if(!r||seenTv.has(r.id))return;seenTv.add(r.id);
+                const entry=mapTmdbItemToEntry(r,'series','serie');
+                entry.status=`BR · ${entry.status}`;
+                entry.badge='Brasil';
+                entry.isNationalBR=true;
+                storeFullEntry(entry);
+                tv.push(lightCatalogEntry(entry));
+            });
+
+        const seenDocs=new Set();
+        const docs=[];
+        [...(d1.results||[])]
+            .filter(r=>isTmdbItemReleased(r,'movies')&&isNationalBrazilianItem(r))
+            .forEach(r=>{
+                if(!r||seenDocs.has(`m-${r.id}`))return;seenDocs.add(`m-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'movies','documentario');
+                entry.status=`BR · ${entry.status}`;
+                entry.badge='Doc BR';
+                entry.isNationalBR=true;
+                storeFullEntry(entry);
+                docs.push(lightCatalogEntry(entry));
+            });
+        (dt1.results||[])
+            .filter(r=>isTmdbItemReleased(r,'series')&&isNationalBrazilianItem(r))
+            .forEach(r=>{
+                if(!r||seenDocs.has(`t-${r.id}`))return;seenDocs.add(`t-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'series','documentario');
+                entry.status=`BR · ${entry.status}`;
+                entry.badge='Doc BR';
+                entry.isNationalBR=true;
+                storeFullEntry(entry);
+                docs.push(lightCatalogEntry(entry));
+            });
+
+        nationalHighlightsData.movies=movies;
+        nationalHighlightsData.tv=tv;
+        nationalHighlightsData.docs=docs;
+        nationalHighlightsData.loaded=true;
+        if(activeNationalTab)renderCatalog();
+    }catch(e){
+        console.warn('Falha ao carregar nacionais BR:',e);
+    }
+}
+
+function getNationalHighlightItems(tab=activeNationalTab){
+    if(tab==='movie')return nationalHighlightsData.movies;
+    if(tab==='tv')return nationalHighlightsData.tv;
+    if(tab==='doc')return nationalHighlightsData.docs;
+    return interleaveMixedItems(
+        interleaveMixedItems(nationalHighlightsData.movies,nationalHighlightsData.tv),
+        nationalHighlightsData.docs
+    );
+}
+
+async function selectNationalHighlight(el,tab){
+    activeNationalTab=tab;
+    catalogPage=1;
+    document.querySelectorAll('#nationalTopTabBar .provider-card').forEach(c=>{
+        const isSel=c===el;
+        c.classList.toggle('active',isSel);
+        c.setAttribute('aria-selected',isSel?'true':'false');
+    });
+    document.getElementById('clearNationalFilterBtn')?.classList.remove('hidden');
+    if(!nationalHighlightsData.loaded){
+        catalogLoading=true;
+        renderSkeletonGrid();
+        await fetchNationalBrazilianHighlights();
+        catalogLoading=false;
+    }
+    const items=getNationalHighlightItems(tab);
+    setNetworkStatus(`<span class="text-gray-500">${items.length} produção(ões) nacional(is) brasileira(s) em destaque</span>`);
+    renderCatalog();
+}
+
+function clearNationalFilter(){
+    activeNationalTab=null;
+    catalogPage=1;
+    document.querySelectorAll('#nationalTopTabBar .provider-card').forEach(c=>{
+        c.classList.remove('active');
+        c.setAttribute('aria-selected','false');
+    });
+    document.getElementById('clearNationalFilterBtn')?.classList.add('hidden');
+    const cur=providerData[currentProvider];
+    const total=(cur?.series?.length||0)+(cur?.movies?.length||0);
+    if(total){
+        setNetworkStatus(`<span class="text-gray-500">${total} título(s) disponíveis · ${cur.name} (TMDB)</span>`);
+    }
+    renderCatalog();
 }
 
 async function fetchTmdbProviderCatalog(providerKey){
@@ -1458,7 +1600,7 @@ function clearPlayerPath(){
 }
 
 function lightCatalogEntry(entry){
-  return{tmdbId:entry.tmdbId,name:entry.name,status:entry.status||'',badge:entry.badge||null,img:entry.img||'',backdrop:entry.backdrop||'',type:entry.type,provider:entry.provider,_dTag:entry._dTag||null};
+  return{tmdbId:entry.tmdbId,name:entry.name,status:entry.status||'',badge:entry.badge||null,img:entry.img||'',backdrop:entry.backdrop||'',type:entry.type,provider:entry.provider,_dTag:entry._dTag||null,isNationalBR:!!entry.isNationalBR};
 }
 function storeFullEntry(entry){
   if(!entry)return;
@@ -2404,20 +2546,23 @@ let tmdbSearchResults=[];
 async function searchTmdbCatalog(query){
     const q=(query||'').trim();
     const targetProvider=currentProvider;
+    const targetNational=activeNationalTab;
     if(!q){tmdbSearchResults=[];renderCatalog();return}
     try{
         const res=await tmdbFetch('/search/multi',{query:q,include_adult:'false',page:1},'catalog');
-        if(targetProvider!==currentProvider)return;
+        if(targetProvider!==currentProvider||targetNational!==activeNationalTab)return;
         tmdbSearchResults=(res.results||[])
             .filter(r=>{
                 if(!r||(r.media_type!=='tv'&&r.media_type!=='movie'))return false;
                 const mediaType=r.media_type==='movie'?'movies':'series';
                 if(!isTmdbItemReleased(r,mediaType))return false;
+                if(targetNational)return isNationalBrazilianItem(r);
                 return matchesProviderRaw(r,targetProvider,mediaType);
             })
             .map(r=>{
                 const mediaType=r.media_type==='movie'?'movies':'series';
-                const entry=mapTmdbItemToEntry(r,mediaType,targetProvider);
+                const entry=mapTmdbItemToEntry(r,mediaType,targetNational?'filme':targetProvider);
+                if(targetNational){entry.status=`BR · ${entry.status}`;entry.badge='Brasil';entry.isNationalBR=true;}
                 storeFullEntry(entry);
                 return lightCatalogEntry(entry);
             });
@@ -2433,6 +2578,21 @@ function getFilteredCatalogItems(){
         let items=getProgressListForContinue().filter(i=>belongsToCurrentProvider(i,currentProvider));
         if(searchQuery.trim()){const q=searchQuery.toLowerCase();items=items.filter(i=>i.name.toLowerCase().includes(q))}
         return items;
+    }
+    if(activeNationalTab){
+        const base=getNationalHighlightItems(activeNationalTab);
+        if(searchQuery.trim()){
+            const q=searchQuery.toLowerCase();
+            const local=base.filter(i=>i.name.toLowerCase().includes(q));
+            const seen=new Set(local.map(x=>x._dTag||x.name));
+            const merged=[...local];
+            tmdbSearchResults.forEach(r=>{
+                const k=r._dTag||r.name;
+                if(!seen.has(k)){seen.add(k);merged.push(r)}
+            });
+            return merged;
+        }
+        return base;
     }
     const data=providerData[currentProvider]||providerData.anime;
     const localMovies=(data.movies||[]).filter(i=>belongsToCurrentProvider(i,currentProvider));
@@ -2462,7 +2622,8 @@ function renderCatalog(){
     if(catalogLoading){renderSkeletonGrid();return}
     const data=providerData[currentProvider]||providerData.anime,items=getFilteredCatalogItems();
     const ct=document.getElementById('catalogTitle'),lk=document.getElementById('externalAcervoLink'),g=document.getElementById('contentGrid');
-    if(ct)ct.textContent=catalogMode==='continue'?`Continuar · ${data.name}`:`Conteúdos · ${data.name}`;
+    const nationalLabels={all:'Nacionais BR · Todos',movie:'Nacionais BR · Filmes',tv:'Nacionais BR · Séries',doc:'Nacionais BR · Documentários'};
+    if(ct)ct.textContent=catalogMode==='continue'?`Continuar · ${data.name}`:(activeNationalTab?(nationalLabels[activeNationalTab]||'Nacionais BR'):`Conteúdos · ${data.name}`);
     if(lk)lk.href=data.url;if(!g)return;
     document.getElementById('catalogPagination')?.remove();document.getElementById('catalogFullLink')?.remove();
     if(!items.length){
@@ -2522,6 +2683,9 @@ function setCatalogMode(mode){
 }
 async function selectProvider(el,k){
     if(!isAvailableProvider(k))return;
+    activeNationalTab=null;
+    document.querySelectorAll('#nationalTopTabBar .provider-card').forEach(c=>{c.classList.remove('active');c.setAttribute('aria-selected','false')});
+    document.getElementById('clearNationalFilterBtn')?.classList.add('hidden');
     document.querySelectorAll('#providerList .provider-card').forEach(c=>{c.classList.remove('active');c.setAttribute('aria-selected','false')});
     el.classList.add('active');
     el.setAttribute('aria-selected','true');
@@ -2577,6 +2741,7 @@ async function initTmdbCatalogs(){
     renderCatalog();
     rebuildBannerFromCatalog();
     tryOpenSharedContent();
+    fetchNationalBrazilianHighlights().catch(()=>{});
     Object.keys(providerData).forEach(k=>{if(k!==currentProvider)fetchTmdbProviderCatalog(k).catch(()=>{})});
 }
 
