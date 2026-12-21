@@ -170,6 +170,9 @@
         const VIDEOS_CACHE_KEY = 'ls_videos_feed_cache_v1';
         const ADS_CACHE_KEY = 'ls_videos_ads_cache_v1';
         const CACHE_TTL_MS = 5 * 60 * 1000;
+        const LP_BALANCE_KEY = 'lorepoints_balance_v1';
+        const LP_UNLOCKS_KEY = 'lorepoints_unlocks_v1';
+        const LP_LEDGER_TAG = 'ls_lp_tx_v1';
         const RELAYS = ['wss://relay.damus.io','wss://nos.lol','wss://relay.nostr.band','wss://relay.primal.net'];
         const pool = new NostrTools.SimplePool();
         const PARTNER_EVERY_CARDS = 6;
@@ -185,6 +188,20 @@
             const n = parseInt(val, 10);
             if (!Number.isFinite(n) || n <= 0) return 0;
             return Math.min(max, n);
+        }
+
+        function getLpBalance() {
+            try {
+                const n = parseInt(localStorage.getItem(LP_BALANCE_KEY), 10);
+                return Number.isFinite(n) && n >= 0 ? n : 0;
+            } catch (_) { return 0; }
+        }
+
+        function getUnlocksMap() {
+            try {
+                const raw = JSON.parse(localStorage.getItem(LP_UNLOCKS_KEY) || '{}');
+                return raw && typeof raw === 'object' ? raw : {};
+            } catch (_) { return {}; }
         }
 
         function readCache(key, allowExpired = false) {
@@ -391,7 +408,7 @@
                         temporadas:Array.isArray(data.temporadas)?data.temporadas:[],
                         precoLp: lpPrice > 0 ? lpPrice : 0,
                         isPaidLp: lpPrice !== 0,
-                        data:data.data||'', pubkey:ev.pubkey, created_at:ev.created_at
+                        data:data.data||'', pubkey:data.autorPubkey || ev.pubkey, created_at:ev.created_at
                     });
                 }
                 networkNotice = '';
@@ -407,12 +424,44 @@
             }
         }
 
+        async function syncLpFromLedger() {
+            const pubkey = currentUserData.pubkey;
+            if (!pubkey) return;
+            try {
+                const events = await queryRelaysWithTimeout({ kinds:[1], '#t':[LP_LEDGER_TAG], limit:150 }, 5000);
+                if (!events?.length) return;
+                const unlocks = getUnlocksMap();
+                let spent = 0;
+                events.forEach(ev => {
+                    try {
+                        const tx = JSON.parse(ev.content || '{}');
+                        if (tx.type !== 'lp_unlock' || tx.from !== pubkey) return;
+                        const amt = clampLp(tx.amount, LP_MAX_COST);
+                        if (amt > 0) spent += amt;
+                        if (tx.media === 'video' && tx.refId) {
+                            const key = tx.scope === 'series' ? `series:${tx.refId}` : `ep:${tx.refId}`;
+                            if (!unlocks[key]) unlocks[key] = (tx.ts || Math.floor(Date.now() / 1000)) * 1000;
+                        }
+                    } catch (_) {}
+                });
+                try { localStorage.setItem(LP_UNLOCKS_KEY, JSON.stringify(unlocks)); } catch (_) {}
+                const currentBal = getLpBalance();
+                if (currentBal === 0 && spent > 0) {
+                    try { localStorage.setItem(LP_BALANCE_KEY, '0'); } catch (_) {}
+                }
+            } catch (_) {}
+        }
+
         function createCardHTML(item) {
             const img = item.capa || 'https://picsum.photos/320/180?random=999';
             const eps = countEpisodes(item);
             const temps = Array.isArray(item.temporadas)?item.temporadas.length:0;
             const meta = temps ? `${temps} temp. · ${eps} ep.` : `${eps} ep.`;
-            const lpLabel = item.precoLp > 0 ? `${item.precoLp} LP` : (item.isPaidLp ? 'LP' : '');
+            const unlocks = getUnlocksMap();
+            const isUnlocked = Boolean(unlocks[`series:${item.id}`]) || (currentUserData.pubkey && item.pubkey && currentUserData.pubkey === item.pubkey);
+            const lpLabel = isUnlocked
+                ? (item.precoLp > 0 || item.isPaidLp ? 'LIBERADO' : '')
+                : (item.precoLp > 0 ? `${item.precoLp} LP` : (item.isPaidLp ? 'LP' : ''));
             const badgeHtml = lpLabel ? `<span class="lp-tag-badge">${escapeHtml(lpLabel)}</span>` : '';
             return `<a href="Watch.html?id=${encodeURIComponent(item.id)}" class="wattpad-card">
                 <div class="wattpad-cover" style="background-image:url('${escapeHtml(img)}')">
@@ -529,6 +578,7 @@
             }
 
             await bootPartnerCampaigns();
+            await syncLpFromLedger();
             allSeries = await fetchVideoSeries({ forceRefresh });
             recentesSeries = allSeries.slice(0,30);
             if (isUserLoggedIn()) minhasSeries = allSeries.filter(f=>f.pubkey===currentUserData.pubkey);
