@@ -1130,33 +1130,47 @@ function interleaveMixedItems(moviesList,seriesList){
     return mixed;
 }
 
+function matchesProviderRaw(raw,providerKey,forcedType){
+    if(!raw)return false;
+    const mediaType=forcedType||(raw.media_type==='movie'?'movies':'series');
+    const genres=Array.isArray(raw.genre_ids)?raw.genre_ids.map(Number):[];
+    const countries=Array.isArray(raw.origin_country)?raw.origin_country.map(s=>String(s).toUpperCase()):[];
+    const origLang=String(raw.original_language||'').toLowerCase();
+
+    if(providerKey==='filme')return mediaType==='movies';
+    if(providerKey==='anime')return genres.includes(16)||origLang==='ja';
+    if(providerKey==='dorama')return countries.includes('KR')||origLang==='ko';
+    if(providerKey==='serie')return mediaType==='series'&&!genres.includes(16)&&!countries.includes('KR')&&origLang!=='ko';
+    return true;
+}
+
+function belongsToCurrentProvider(item,providerKey=currentProvider){
+    if(!item||!providerKey)return false;
+    return item.provider===providerKey;
+}
+
 async function fetchTmdbProviderCatalog(providerKey){
     const prov=providerData[providerKey];
     if(!prov)return;
     try{
         if(providerKey==='filme'){
-            const [m1,m2,tAll]=await Promise.all([
+            const [m1,m2]=await Promise.all([
                 tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1},'catalog'),
-                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:2},'catalog'),
-                tmdbFetch('/trending/all/week',{include_adult:'false',page:1},'catalog')
+                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:2},'catalog')
             ]);
-            const trendingMixed=(tAll.results||[]).filter(r=>r&&(r.media_type==='movie'||r.media_type==='tv')&&isTmdbItemReleased(r,r.media_type==='movie'?'movies':'series'));
             const list=[
                 ...(m1.results||[]).filter(r=>isTmdbItemReleased(r,'movies')),
-                ...(m2.results||[]).filter(r=>isTmdbItemReleased(r,'movies')),
-                ...trendingMixed
+                ...(m2.results||[]).filter(r=>isTmdbItemReleased(r,'movies'))
             ];
             const seen=new Set();
             prov.movies=[];
             prov.series=[];
             list.forEach(r=>{
-                if(!r||seen.has(`${r.media_type||''}-${r.id}`))return;
-                seen.add(`${r.media_type||''}-${r.id}`);
-                const isTvItem=r.media_type==='tv';
-                const entry=mapTmdbItemToEntry(r,isTvItem?'series':'movies',providerKey);
+                if(!r||seen.has(`m-${r.id}`))return;
+                seen.add(`m-${r.id}`);
+                const entry=mapTmdbItemToEntry(r,'movies',providerKey);
                 storeFullEntry(entry);
-                if(isTvItem)prov.series.push(lightCatalogEntry(entry));
-                else prov.movies.push(lightCatalogEntry(entry));
+                prov.movies.push(lightCatalogEntry(entry));
             });
         }else if(providerKey==='anime'){
             const [a1,a2,mAnim]=await Promise.all([
@@ -1201,27 +1215,21 @@ async function fetchTmdbProviderCatalog(providerKey){
                 prov.series.push(lightCatalogEntry(entry));
             });
         }else{
-            const [s1,s2,m1,tAll]=await Promise.all([
+            const [s1,s2]=await Promise.all([
                 tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:1},'catalog'),
-                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:2},'catalog'),
-                tmdbFetch('/discover/movie',{include_adult:'false',include_video:'false',sort_by:'popularity.desc',page:1},'catalog'),
-                tmdbFetch('/trending/all/week',{include_adult:'false',page:1},'catalog')
+                tmdbFetch('/discover/tv',{include_adult:'false',without_genres:'16',sort_by:'popularity.desc',page:2},'catalog')
             ]);
             const seen=new Set();
             prov.series=[];
             prov.movies=[];
-            [...(m1.results||[]),...(tAll.results||[]).filter(x=>x&&x.media_type==='movie')].filter(r=>isTmdbItemReleased(r,'movies')).forEach(r=>{
-                if(!r||seen.has(`m-${r.id}`))return;seen.add(`m-${r.id}`);
-                const entry=mapTmdbItemToEntry(r,'movies',providerKey);
-                storeFullEntry(entry);
-                prov.movies.push(lightCatalogEntry(entry));
-            });
-            [...(s1.results||[]),...(s2.results||[]),...(tAll.results||[]).filter(x=>x&&x.media_type==='tv')].filter(r=>isTmdbItemReleased(r,'series')).forEach(r=>{
-                if(!r||seen.has(`t-${r.id}`))return;seen.add(`t-${r.id}`);
-                const entry=mapTmdbItemToEntry(r,'series',providerKey);
-                storeFullEntry(entry);
-                prov.series.push(lightCatalogEntry(entry));
-            });
+            [...(s1.results||[]),...(s2.results||[])]
+                .filter(r=>isTmdbItemReleased(r,'series')&&matchesProviderRaw(r,'serie','series'))
+                .forEach(r=>{
+                    if(!r||seen.has(`t-${r.id}`))return;seen.add(`t-${r.id}`);
+                    const entry=mapTmdbItemToEntry(r,'series',providerKey);
+                    storeFullEntry(entry);
+                    prov.series.push(lightCatalogEntry(entry));
+                });
         }
         prov.loaded=true;
     }catch(err){
@@ -1632,11 +1640,10 @@ function renderSkeletonGrid(count=10){const g=document.getElementById('contentGr
 function collectBannerSlidesFromCatalog(){
     const items=[];
     const cur=providerData[currentProvider];
-    const pool=interleaveMixedItems(cur?.movies||[],cur?.series||[]);
-    Object.keys(providerData).forEach(k=>{
-        if(k===currentProvider)return;
-        pool.push(...interleaveMixedItems((providerData[k].movies||[]).slice(0,2),(providerData[k].series||[]).slice(0,2)));
-    });
+    const pool=interleaveMixedItems(
+        (cur?.movies||[]).filter(i=>belongsToCurrentProvider(i,currentProvider)),
+        (cur?.series||[]).filter(i=>belongsToCurrentProvider(i,currentProvider))
+    );
     pool.forEach(it=>{
         const full=getFullEntry(it)||it;
         const bannerUrl=full.backdrop||it.backdrop||it.img;
@@ -1671,9 +1678,11 @@ function closeModalOnBackdrop(e,id){if(e.target.id===id)closeModal(id)}
 function collectSuggestions(current){
     const list=[];const seen=new Set([current?.name||currentDetailTitle]);
     const push=(it)=>{if(!it||!it.name||seen.has(it.name))return;seen.add(it.name);list.push(it)};
-    const prov=current?.provider||currentProvider;
-    if(isAvailableProvider(prov)){interleaveMixedItems(providerData[prov]?.movies||[],providerData[prov]?.series||[]).forEach(push)}
-    Object.keys(providerData).forEach(k=>{if(k===prov)return;interleaveMixedItems(providerData[k].movies||[],providerData[k].series||[]).forEach(push)});
+    const prov=(current?.provider&&isAvailableProvider(current.provider))?current.provider:currentProvider;
+    interleaveMixedItems(
+        (providerData[prov]?.movies||[]).filter(i=>belongsToCurrentProvider(i,prov)),
+        (providerData[prov]?.series||[]).filter(i=>belongsToCurrentProvider(i,prov))
+    ).forEach(push);
     return list.slice(0,24);
 }
 function renderSuggestions(){
@@ -2344,11 +2353,13 @@ function getProgressListForContinue(){
     const list=[];const seen=new Set();
     const pushFrom=(p)=>{
         if(!p||!p.name||p.completed)return;
-        const key=(p._dTag||'')+'|'+(p.provider||'')+'|'+p.name;if(seen.has(key))return;seen.add(key);
+        const prov=p.provider||'';
+        if(!prov||prov!==currentProvider)return;
+        const key=(p._dTag||'')+'|'+prov+'|'+p.name;if(seen.has(key))return;seen.add(key);
         let light=null;
         if(p._dTag&&window.__lpMediaIndex)light=window.__lpMediaIndex[p._dTag]||null;
-        if(!light&&p.provider&&p.name)light=window.__lpMediaIndex?.['name:'+p.provider+'|'+p.name]||null;
-        const provider=p.provider||currentProvider,type=p.type||'series';
+        if(!light&&p.name)light=window.__lpMediaIndex?.['name:'+prov+'|'+p.name]||null;
+        const type=p.type||'series';
         const ep=(p.season!=null&&p.episode!=null)?` · T${p.season}E${p.episode}`:'';
         list.push({
             tmdbId:p.tmdbId||(light&&light.tmdbId)||parseTmdbIdFromDTag(p._dTag),
@@ -2357,7 +2368,7 @@ function getProgressListForContinue(){
             status:'Continuar'+ep,
             badge:'Continuar',
             type,
-            provider,
+            provider:prov,
             _dTag:p._dTag||(light&&light._dTag)||null,
             _progress:p
         });
@@ -2371,13 +2382,21 @@ function getProgressListForContinue(){
 let tmdbSearchResults=[];
 async function searchTmdbCatalog(query){
     const q=(query||'').trim();
+    const targetProvider=currentProvider;
     if(!q){tmdbSearchResults=[];renderCatalog();return}
     try{
         const res=await tmdbFetch('/search/multi',{query:q,include_adult:'false',page:1},'catalog');
+        if(targetProvider!==currentProvider)return;
         tmdbSearchResults=(res.results||[])
-            .filter(r=>(r.media_type==='tv'||r.media_type==='movie')&&isTmdbItemReleased(r,r.media_type==='movie'?'movies':'series'))
+            .filter(r=>{
+                if(!r||(r.media_type!=='tv'&&r.media_type!=='movie'))return false;
+                const mediaType=r.media_type==='movie'?'movies':'series';
+                if(!isTmdbItemReleased(r,mediaType))return false;
+                return matchesProviderRaw(r,targetProvider,mediaType);
+            })
             .map(r=>{
-                const entry=mapTmdbItemToEntry(r,r.media_type==='movie'?'movies':'series',currentProvider);
+                const mediaType=r.media_type==='movie'?'movies':'series';
+                const entry=mapTmdbItemToEntry(r,mediaType,targetProvider);
                 storeFullEntry(entry);
                 return lightCatalogEntry(entry);
             });
@@ -2390,22 +2409,27 @@ async function searchTmdbCatalog(query){
 
 function getFilteredCatalogItems(){
     if(catalogMode==='continue'){
-        let items=getProgressListForContinue().filter(i=>!i.provider||i.provider===currentProvider);
+        let items=getProgressListForContinue().filter(i=>belongsToCurrentProvider(i,currentProvider));
         if(searchQuery.trim()){const q=searchQuery.toLowerCase();items=items.filter(i=>i.name.toLowerCase().includes(q))}
         return items;
     }
+    const data=providerData[currentProvider]||providerData.anime;
+    const localMovies=(data.movies||[]).filter(i=>belongsToCurrentProvider(i,currentProvider));
+    const localSeries=(data.series||[]).filter(i=>belongsToCurrentProvider(i,currentProvider));
+    const mixedLocal=interleaveMixedItems(localMovies,localSeries);
     if(searchQuery.trim()){
         const q=searchQuery.toLowerCase();
-        const data=providerData[currentProvider]||providerData.anime;
-        const mixedLocal=interleaveMixedItems(data.movies||[],data.series||[]);
         const local=mixedLocal.filter(i=>i.name.toLowerCase().includes(q));
         const seen=new Set(local.map(x=>x._dTag||x.name));
         const merged=[...local];
-        tmdbSearchResults.forEach(r=>{const k=r._dTag||r.name;if(!seen.has(k)){seen.add(k);merged.push(r)}});
+        tmdbSearchResults.forEach(r=>{
+            if(!belongsToCurrentProvider(r,currentProvider))return;
+            const k=r._dTag||r.name;
+            if(!seen.has(k)){seen.add(k);merged.push(r)}
+        });
         return merged;
     }
-    const data=providerData[currentProvider]||providerData.anime;
-    return interleaveMixedItems(data.movies||[],data.series||[]);
+    return mixedLocal;
 }
 
 function performTmdbOrExternalSearch(){
@@ -2481,6 +2505,7 @@ async function selectProvider(el,k){
     el.classList.add('active');
     el.setAttribute('aria-selected','true');
     currentProvider=k;
+    tmdbSearchResults=[];
     catalogPage=1;
     updateSearchEnginesHint();
     if(!providerData[k].loaded){
@@ -2496,6 +2521,9 @@ async function selectProvider(el,k){
     }
     renderCatalog();
     rebuildBannerFromCatalog();
+    if(searchQuery.trim()&&catalogMode!=='continue'){
+        searchTmdbCatalog(searchQuery);
+    }
 }
 function setNetworkStatus(html){const el=document.getElementById('networkStatus');if(el)el.innerHTML=html}
 function applyUserMeta(meta){
